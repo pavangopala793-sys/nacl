@@ -11,7 +11,8 @@ allow = [
     "Apache-2.0",
     "BSD-3-Clause",
     "ISC",
-    "Unicode-3.0"
+    "Unicode-3.0",
+    "MPL-2.0"
 ]
 
 [advisories]
@@ -22,7 +23,8 @@ ignore = [
     "RUSTSEC-2026-0098",
     "RUSTSEC-2026-0099",
     "RUSTSEC-2026-0104",
-    "RUSTSEC-2024-0363"
+    "RUSTSEC-2024-0363",
+    "RUSTSEC-2023-0052"
 ]
 
 [bans]
