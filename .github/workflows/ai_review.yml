@@ -14,13 +14,12 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
       - name: Get PR Diff
         id: diff
         run: |
           # Shallow fetch only the base branch to compare against
           git fetch origin ${{ github.base_ref }} --depth=1
-          git diff origin/${{ github.base_ref }}...HEAD > pr_diff.txt
+          git diff origin/${{ github.base_ref }} HEAD > pr_diff.txt
           
           # Truncate by line count instead of bytes to preserve UTF-8 boundary integrity
           head -n 500 pr_diff.txt > pr_diff_truncated.txt
