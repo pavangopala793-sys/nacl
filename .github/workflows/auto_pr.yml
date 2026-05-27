@@ -1,0 +1,35 @@
+name: Auto Create Pull Request
+
+on:
+  push:
+    branches:
+      - '**'
+      - '!main'
+
+permissions:
+  pull-requests: write
+  contents: read
+
+jobs:
+  create-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Create Pull Request if not exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Check if a Pull Request already exists for this head branch
+          PR_EXISTS=$(gh pr list --head "${{ github.ref_name }}" --json number --jq 'length')
+          if [ "$PR_EXISTS" -eq 0 ]; then
+            echo "Creating a new Pull Request..."
+            gh pr create \
+              --title "PR: ${{ github.ref_name }}" \
+              --body "This PR was automatically created on push to branch \`${{ github.ref_name }}\`." \
+              --base main \
+              --head "${{ github.ref_name }}"
+          else
+            echo "Pull Request already exists."
+          fi

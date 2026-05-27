@@ -75,33 +75,11 @@ pub struct EmergencyBypassMetadata {
     pub review_deadline: i64,
     pub is_resolved: bool,
 }
+pub mod error;
+pub mod governance;
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum LedgerError {
-    FileNotFound,
-    IoError(String),
-    SerializationError(String),
-    CryptographicMismatchedChain(String),
-    InvalidEpochSequence(String),
-    Other(String),
-}
-
-impl std::fmt::Display for LedgerError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            LedgerError::FileNotFound => write!(f, "Ledger file not found"),
-            LedgerError::IoError(s) => write!(f, "I/O Error: {s}"),
-            LedgerError::SerializationError(s) => write!(f, "Serialization Error: {s}"),
-            LedgerError::CryptographicMismatchedChain(s) => {
-                write!(f, "Cryptographic Chain Mismatch: {s}")
-            }
-            LedgerError::InvalidEpochSequence(s) => write!(f, "Invalid Epoch Sequence: {s}"),
-            LedgerError::Other(s) => write!(f, "Error: {s}"),
-        }
-    }
-}
-
-impl std::error::Error for LedgerError {}
+pub use error::{GovernanceError, LedgerError};
+pub use governance::GravitasGovernanceGate;
 
 pub trait LineageOrchestrator {
     /// Loads and verifies the schema layout of the lineage JSON file
