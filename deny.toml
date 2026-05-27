@@ -17,7 +17,7 @@ copyleft = "deny"
 
 [advisories]
 vulnerability = "deny"
-unmaintained = "deny"
+unmaintained = "all"
 notice = "warn"
 ignore = []
 
