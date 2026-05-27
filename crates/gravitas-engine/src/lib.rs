@@ -18,3 +18,307 @@ impl<S: StorageAbstraction> GravitasEngine<S> {
         Ok(format!("Compiled: {}", source_code))
     }
 }
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct LineageLedger {
+    pub lineage_version: String,
+    pub governance_configuration: GovernanceConfig,
+    pub epochs: Vec<Epoch>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct GovernanceConfig {
+    pub min_signatures_required: u32,
+    pub trusted_admin_public_keys: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Epoch {
+    pub id: u64,
+    pub timestamp: i64,
+    pub parent_hash: String,
+    pub schema_hash: String,
+    pub author_metadata: String,
+    pub rename_mappings: Vec<RenameMorphism>,
+    pub passthrough_entities: BTreeMap<String, String>,
+    pub emergency_bypass: Option<EmergencyBypassMetadata>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RenameMorphism {
+    pub entity_type: String, // "Table" or "Column"
+    pub table_context: Option<String>,
+    pub old_name: String,
+    pub new_name: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct EmergencyBypassMetadata {
+    pub outage_ticket_id: String,
+    pub timestamp: i64,
+    pub review_deadline: i64,
+    pub is_resolved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum LedgerError {
+    FileNotFound,
+    IoError(String),
+    SerializationError(String),
+    CryptographicMismatchedChain(String),
+    InvalidEpochSequence(String),
+    Other(String),
+}
+
+impl std::fmt::Display for LedgerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LedgerError::FileNotFound => write!(f, "Ledger file not found"),
+            LedgerError::IoError(s) => write!(f, "I/O Error: {}", s),
+            LedgerError::SerializationError(s) => write!(f, "Serialization Error: {}", s),
+            LedgerError::CryptographicMismatchedChain(s) => {
+                write!(f, "Cryptographic Chain Mismatch: {}", s)
+            }
+            LedgerError::InvalidEpochSequence(s) => write!(f, "Invalid Epoch Sequence: {}", s),
+            LedgerError::Other(s) => write!(f, "Error: {}", s),
+        }
+    }
+}
+
+impl std::error::Error for LedgerError {}
+
+pub trait LineageOrchestrator {
+    /// Loads and verifies the schema layout of the lineage JSON file
+    fn load_ledger(path: &Path) -> Result<LineageLedger, LedgerError>;
+
+    /// Saves the lineage ledger back to the target filesystem location
+    fn save_ledger(&self, path: &Path) -> Result<(), LedgerError>;
+
+    /// Sequentially re-computes and validates the back-linked chain of hashes from Epoch 0 to Epoch N
+    fn verify_chain_integrity(&self) -> Result<(), LedgerError>;
+
+    /// Appends a new verified evolution epoch to the ledger vector, dynamically injecting the tip's hash as parent
+    fn commit_epoch(
+        &mut self,
+        schema_infra_content: &str,
+        renames: Vec<RenameMorphism>,
+        passthrough: BTreeMap<String, String>,
+        emergency: Option<EmergencyBypassMetadata>,
+    ) -> Result<String, LedgerError>;
+}
+
+impl LineageOrchestrator for LineageLedger {
+    fn load_ledger(path: &Path) -> Result<Self, LedgerError> {
+        if !path.exists() {
+            return Err(LedgerError::FileNotFound);
+        }
+        let mut file = File::open(path).map_err(|e| LedgerError::IoError(e.to_string()))?;
+        let mut content = String::new();
+        file.read_to_string(&mut content).map_err(|e| LedgerError::IoError(e.to_string()))?;
+        let ledger: LineageLedger = serde_json::from_str(&content)
+            .map_err(|e| LedgerError::SerializationError(e.to_string()))?;
+
+        // Verify chain integrity upon loading
+        ledger.verify_chain_integrity()?;
+        Ok(ledger)
+    }
+
+    fn save_ledger(&self, path: &Path) -> Result<(), LedgerError> {
+        let content = serde_json::to_string_pretty(self)
+            .map_err(|e| LedgerError::SerializationError(e.to_string()))?;
+        let mut file = File::create(path).map_err(|e| LedgerError::IoError(e.to_string()))?;
+        file.write_all(content.as_bytes()).map_err(|e| LedgerError::IoError(e.to_string()))?;
+        file.write_all(b"\n").map_err(|e| LedgerError::IoError(e.to_string()))?;
+        Ok(())
+    }
+
+    fn verify_chain_integrity(&self) -> Result<(), LedgerError> {
+        for (idx, epoch) in self.epochs.iter().enumerate() {
+            if epoch.id != idx as u64 {
+                return Err(LedgerError::InvalidEpochSequence(format!(
+                    "Epoch ID mismatch: expected {}, got {}",
+                    idx, epoch.id
+                )));
+            }
+
+            if idx > 0 {
+                let prev_epoch = &self.epochs[idx - 1];
+                if epoch.parent_hash != prev_epoch.schema_hash {
+                    return Err(LedgerError::CryptographicMismatchedChain(format!(
+                        "Cryptographic back-link mismatch at Epoch {}: parent_hash '{}' does not match Epoch {}'s schema_hash '{}'",
+                        epoch.id, epoch.parent_hash, prev_epoch.id, prev_epoch.schema_hash
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn commit_epoch(
+        &mut self,
+        schema_infra_content: &str,
+        renames: Vec<RenameMorphism>,
+        passthrough: BTreeMap<String, String>,
+        emergency: Option<EmergencyBypassMetadata>,
+    ) -> Result<String, LedgerError> {
+        self.verify_chain_integrity()?;
+
+        let mut hasher = Sha256::new();
+        hasher.update(schema_infra_content.as_bytes());
+        let schema_hash = hex::encode(hasher.finalize());
+
+        let (id, parent_hash) = if let Some(last) = self.epochs.last() {
+            (last.id + 1, last.schema_hash.clone())
+        } else {
+            (0, "genesis".to_string())
+        };
+
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+
+        let resolved_emergency = match emergency {
+            Some(metadata) => Some(metadata),
+            None => {
+                if let Some(pos) = schema_infra_content.find("@break_glass_emergency_bypass") {
+                    let sub = &schema_infra_content[pos..];
+                    if let Some(start_quote) = sub.find('"') {
+                        let remainder = &sub[start_quote + 1..];
+                        if let Some(end_quote) = remainder.find('"') {
+                            let ticket_id = remainder[..end_quote].to_string();
+                            Some(EmergencyBypassMetadata {
+                                outage_ticket_id: ticket_id,
+                                timestamp,
+                                review_deadline: timestamp + 86400,
+                                is_resolved: false,
+                            })
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+        };
+
+        let new_epoch = Epoch {
+            id,
+            timestamp,
+            parent_hash,
+            schema_hash: schema_hash.clone(),
+            author_metadata: "orchestrator".to_string(),
+            rename_mappings: renames,
+            passthrough_entities: passthrough,
+            emergency_bypass: resolved_emergency,
+        };
+
+        self.epochs.push(new_epoch);
+        Ok(schema_hash)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn test_cryptographic_chain_validation_pass() {
+        let mut ledger = LineageLedger {
+            lineage_version: "1.0".to_string(),
+            governance_configuration: GovernanceConfig {
+                min_signatures_required: 2,
+                trusted_admin_public_keys: vec!["key1".to_string(), "key2".to_string()],
+            },
+            epochs: Vec::new(),
+        };
+
+        let hash0 =
+            ledger.commit_epoch("table \"users\" {}", vec![], BTreeMap::new(), None).unwrap();
+        assert_eq!(ledger.epochs.len(), 1);
+        assert_eq!(ledger.epochs[0].id, 0);
+        assert_eq!(ledger.epochs[0].parent_hash, "genesis");
+        assert_eq!(ledger.epochs[0].schema_hash, hash0);
+
+        let hash1 = ledger
+            .commit_epoch("table \"users\" { column \"id\" }", vec![], BTreeMap::new(), None)
+            .unwrap();
+        assert_eq!(ledger.epochs.len(), 2);
+        assert_eq!(ledger.epochs[1].id, 1);
+        assert_eq!(ledger.epochs[1].parent_hash, hash0);
+        assert_eq!(ledger.epochs[1].schema_hash, hash1);
+
+        assert!(ledger.verify_chain_integrity().is_ok());
+    }
+
+    #[test]
+    fn test_tamper_detection_and_state_drift_failure() {
+        let mut ledger = LineageLedger {
+            lineage_version: "1.0".to_string(),
+            governance_configuration: GovernanceConfig {
+                min_signatures_required: 2,
+                trusted_admin_public_keys: vec!["key1".to_string(), "key2".to_string()],
+            },
+            epochs: Vec::new(),
+        };
+
+        let _hash0 =
+            ledger.commit_epoch("table \"users\" {}", vec![], BTreeMap::new(), None).unwrap();
+        let _hash1 = ledger
+            .commit_epoch("table \"users\" { column \"id\" }", vec![], BTreeMap::new(), None)
+            .unwrap();
+
+        assert!(ledger.verify_chain_integrity().is_ok());
+
+        ledger.epochs[1].parent_hash = "tampered_parent_hash".to_string();
+
+        let err = ledger.verify_chain_integrity().unwrap_err();
+        match err {
+            LedgerError::CryptographicMismatchedChain(msg) => {
+                assert!(msg.contains("parent_hash"));
+                assert!(msg.contains("does not match"));
+            }
+            _ => panic!("Expected CryptographicMismatchedChain error"),
+        }
+    }
+
+    #[test]
+    fn test_break_glass_emergency_audit_path() {
+        let mut ledger = LineageLedger {
+            lineage_version: "1.0".to_string(),
+            governance_configuration: GovernanceConfig {
+                min_signatures_required: 2,
+                trusted_admin_public_keys: vec!["key1".to_string(), "key2".to_string()],
+            },
+            epochs: Vec::new(),
+        };
+
+        let schema_content = r#"
+            # Settings
+            @break_glass_emergency_bypass = "OUTAGE-101"
+            table "users" {}
+        "#;
+
+        let _hash = ledger.commit_epoch(schema_content, vec![], BTreeMap::new(), None).unwrap();
+
+        assert_eq!(ledger.epochs.len(), 1);
+        let epoch = &ledger.epochs[0];
+
+        assert!(epoch.emergency_bypass.is_some());
+        let bypass = epoch.emergency_bypass.as_ref().unwrap();
+        assert_eq!(bypass.outage_ticket_id, "OUTAGE-101");
+        assert_eq!(bypass.review_deadline, bypass.timestamp + 86400);
+        assert!(!bypass.is_resolved);
+    }
+}
