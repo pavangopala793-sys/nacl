@@ -1,3 +1,12 @@
+#![deny(clippy::unwrap_used)]
+#![deny(clippy::expect_used)]
+#![deny(clippy::pedantic)]
+#![allow(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::unused_self,
+    clippy::cast_possible_wrap
+)]
 // gravitas-engine: Core Proprietary IP Layer (Compiler, Graph Diffing, Tokenizer, Dynamic DDL generator).
 
 use gravitas_sal::StorageAbstraction;
@@ -15,7 +24,7 @@ impl<S: StorageAbstraction> GravitasEngine<S> {
         if source_code.is_empty() {
             return Err("Empty source code".to_string());
         }
-        Ok(format!("Compiled: {}", source_code))
+        Ok(format!("Compiled: {source_code}"))
     }
 }
 
@@ -81,13 +90,13 @@ impl std::fmt::Display for LedgerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             LedgerError::FileNotFound => write!(f, "Ledger file not found"),
-            LedgerError::IoError(s) => write!(f, "I/O Error: {}", s),
-            LedgerError::SerializationError(s) => write!(f, "Serialization Error: {}", s),
+            LedgerError::IoError(s) => write!(f, "I/O Error: {s}"),
+            LedgerError::SerializationError(s) => write!(f, "Serialization Error: {s}"),
             LedgerError::CryptographicMismatchedChain(s) => {
-                write!(f, "Cryptographic Chain Mismatch: {}", s)
+                write!(f, "Cryptographic Chain Mismatch: {s}")
             }
-            LedgerError::InvalidEpochSequence(s) => write!(f, "Invalid Epoch Sequence: {}", s),
-            LedgerError::Other(s) => write!(f, "Error: {}", s),
+            LedgerError::InvalidEpochSequence(s) => write!(f, "Invalid Epoch Sequence: {s}"),
+            LedgerError::Other(s) => write!(f, "Error: {s}"),
         }
     }
 }
@@ -229,6 +238,7 @@ impl LineageOrchestrator for LineageLedger {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::pedantic)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;

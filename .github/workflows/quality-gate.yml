@@ -1,0 +1,29 @@
+name: Enterprise Quality Gate
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  validate:
+    name: Code Quality & Safety Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Verify Code Formatting
+        run: cargo fmt --check
+
+      - name: Hard Lint Gate Scan
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Execute Deterministic Unit Tests
+        run: cargo test --workspace
