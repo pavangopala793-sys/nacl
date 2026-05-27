@@ -374,7 +374,7 @@ mod tests {
                     rename_mappings: vec![],
                     passthrough_entities: BTreeMap::new(),
                     emergency_bypass: None,
-                }
+                },
             ],
         };
         let res = ledger.verify_chain_integrity();

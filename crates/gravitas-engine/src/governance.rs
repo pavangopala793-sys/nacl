@@ -290,7 +290,10 @@ mod tests {
             true,
             None,
         );
-        assert!(matches!(result, Err(LedgerError::GovernanceQuorumViolation { expected: 1, actual: 0 })));
+        assert!(matches!(
+            result,
+            Err(LedgerError::GovernanceQuorumViolation { expected: 1, actual: 0 })
+        ));
     }
 
     #[test]
@@ -310,15 +313,9 @@ mod tests {
     fn test_invalid_hex_ignored_and_first_error_preserved() {
         let pk_hex = "0000000000000000000000000000000000000000000000000000000000000000".to_string();
         let ledger = setup_test_ledger(2, vec![pk_hex.clone()]);
-        let raw_sigs = vec![
-            (pk_hex, "invalid_hex_sig".to_string()),
-        ];
+        let raw_sigs = vec![(pk_hex, "invalid_hex_sig".to_string())];
         let result = GravitasGovernanceGate::verify_signature_bundle(
-            &ledger,
-            b"payload",
-            raw_sigs,
-            true,
-            None,
+            &ledger, b"payload", raw_sigs, true, None,
         );
         match result {
             Err(LedgerError::Governance(msg)) => {

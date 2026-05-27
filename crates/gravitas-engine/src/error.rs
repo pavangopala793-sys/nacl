@@ -142,4 +142,3 @@ mod error_tests {
         assert!(matches!(le2, LedgerError::GovernanceQuorumViolation { .. }));
     }
 }
-

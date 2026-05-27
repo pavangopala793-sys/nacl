@@ -427,7 +427,8 @@ fn verify_postgres_version(version_str: &str) -> Result<(), String> {
     if let Some(pos) = version_str.find("PostgreSQL ") {
         let pos_plus_11 = pos.saturating_add(11);
         if let Some(version_part) = version_str.get(pos_plus_11..) {
-            let major_str: String = version_part.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let major_str: String =
+                version_part.chars().take_while(|c| c.is_ascii_digit()).collect();
             if let Ok(major) = major_str.parse::<u32>() {
                 if major < 14 {
                     return Err(format!(
