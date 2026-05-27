@@ -36,6 +36,7 @@ impl GravitasGovernanceGate {
             config.trusted_admin_public_keys.iter().map(|k| k.to_lowercase()).collect();
         let mut verified_count = 0;
         let mut tracked_signers = HashSet::new();
+        let mut first_error: Option<GovernanceError> = None;
 
         for (pk_hex, sig_hex) in raw_signatures {
             // Early break if the required quorum has already been satisfied
@@ -51,33 +52,47 @@ impl GravitasGovernanceGate {
                 continue;
             }
 
-            let pk_bytes = hex::decode(&pk_hex).map_err(|_| {
-                LedgerError::from(GovernanceError::InvalidPublicKeyFormat(format!(
-                    "Invalid PK: {pk_hex}"
-                )))
-            })?;
-            let sig_bytes = hex::decode(&sig_hex).map_err(|_| {
-                LedgerError::from(GovernanceError::InvalidSignatureFormat(format!(
-                    "Invalid Sig: {sig_hex}"
-                )))
-            })?;
+            let Ok(pk_bytes) = hex::decode(&pk_hex) else {
+                if first_error.is_none() {
+                    first_error = Some(GovernanceError::InvalidPublicKeyFormat(format!(
+                        "Invalid PK: {pk_hex}"
+                    )));
+                }
+                continue;
+            };
+            let Ok(sig_bytes) = hex::decode(&sig_hex) else {
+                if first_error.is_none() {
+                    first_error = Some(GovernanceError::InvalidSignatureFormat(format!(
+                        "Invalid Sig: {sig_hex}"
+                    )));
+                }
+                continue;
+            };
 
-            let pk_array: [u8; 32] = pk_bytes.try_into().map_err(|_| {
-                LedgerError::from(GovernanceError::InvalidPublicKeyFormat(
-                    "PK must be 32 bytes".into(),
-                ))
-            })?;
-            let sig_array: [u8; 64] = sig_bytes.try_into().map_err(|_| {
-                LedgerError::from(GovernanceError::InvalidSignatureFormat(
-                    "Sig must be 64 bytes".into(),
-                ))
-            })?;
+            let Ok(pk_array) = <[u8; 32]>::try_from(pk_bytes) else {
+                if first_error.is_none() {
+                    first_error =
+                        Some(GovernanceError::InvalidPublicKeyFormat("PK must be 32 bytes".into()));
+                }
+                continue;
+            };
+            let Ok(sig_array) = <[u8; 64]>::try_from(sig_bytes) else {
+                if first_error.is_none() {
+                    first_error = Some(GovernanceError::InvalidSignatureFormat(
+                        "Sig must be 64 bytes".into(),
+                    ));
+                }
+                continue;
+            };
 
-            let public_key = VerifyingKey::from_bytes(&pk_array).map_err(|_| {
-                LedgerError::from(GovernanceError::InvalidPublicKeyFormat(
-                    "Malformed curve point blocked".into(),
-                ))
-            })?;
+            let Ok(public_key) = VerifyingKey::from_bytes(&pk_array) else {
+                if first_error.is_none() {
+                    first_error = Some(GovernanceError::InvalidPublicKeyFormat(
+                        "Malformed curve point blocked".into(),
+                    ));
+                }
+                continue;
+            };
             let signature = Signature::from_bytes(&sig_array);
 
             if public_key.verify(commit_payload, &signature).is_ok() {
@@ -86,6 +101,9 @@ impl GravitasGovernanceGate {
         }
 
         if verified_count < config.min_signatures_required {
+            if let Some(err) = first_error {
+                return Err(LedgerError::from(err));
+            }
             return Err(LedgerError::from(GovernanceError::QuorumNotReached {
                 required: config.min_signatures_required,
                 valid_found: verified_count,
