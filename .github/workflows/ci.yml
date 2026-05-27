@@ -1,37 +1,79 @@
-name: CI/CD Pipeline
+name: Production Engine Gate
 
 on:
   push:
-    branches: [ main, feature/* ]
+    branches: [ main, staging ]
   pull_request:
     branches: [ main ]
 
-env:
-  CARGO_TERM_COLOR: always
+# Global security baseline: Deny write permissions by default
+permissions:
+  contents: read
 
 jobs:
-  validate:
+  audit_and_lint:
+    name: Static Analysis & Supply Chain Shield
     runs-on: ubuntu-latest
-
     steps:
-    - uses: actions/checkout@v4
+      - name: Checkout Source Control
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-    - name: Set up Rust stable
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        components: rustfmt, clippy
+      - name: Initialize Toolchain
+        uses: dtolnay/rust-toolchain@439efdc1d5c1630a9040bb7b35f69c5b60286852 # stable
+        with:
+          components: clippy, rustfmt
 
-    - name: Rust Cache
-      uses: Swatinem/rust-cache@v2
+      - name: Stateful Cargo Dependency Cache
+        uses: swatinem/rust-cache@23bde2534dae3d21ec365116205f855e54359175 # v2.7.3
 
-    - name: Verify Formatting
-      run: cargo fmt --check
+      - name: Fetch Pre-Compiled Tooling (Zero-Compile Delay)
+        uses: taiki-e/install-action@1e92d770c6340277df6061c02ea83023223126f5 # v2.44.5
+        with:
+          tool: cargo-deny,cargo-audit
 
-    - name: Run Clippy Lints
-      run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Enforce Strict Code Formatting Invariants
+        run: cargo fmt --all -- --check
 
-    - name: Build Workspace (Release)
-      run: cargo build --workspace --release
+      - name: Audit Vulnerability Database
+        run: cargo audit
 
-    - name: Run Tests
-      run: cargo test --workspace
+      - name: Scan Licenses, Advisories, and Duplicate Dependencies
+        run: cargo deny check
+
+      - name: Execute Aggressive Memory-Safe Linting Matrix
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings \
+            -D clippy::pedantic \
+            -D clippy::unwrap_used \
+            -D clippy::expect_used \
+            -D clippy::panic \
+            -D clippy::todo \
+            -D clippy::indexing_slicing \
+            -D clippy::arithmetic_side_effects \
+            -A clippy::must_use_candidate
+
+  test_and_coverage:
+    name: Core Test Suites & Differential Coverage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # Required for leaving inline code-coverage metrics
+    steps:
+      - name: Checkout Source Control
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Initialize Profile Toolchain
+        uses: dtolnay/rust-toolchain@439efdc1d5c1630a9040bb7b35f69c5b60286852 # stable
+        with:
+          components: llvm-tools-preview
+
+      - name: Stateful Cargo Build Cache
+        uses: swatinem/rust-cache@23bde2534dae3d21ec365116205f855e54359175 # v2.7.3
+
+      - name: Fetch Pre-Compiled Coverage Engine
+        uses: taiki-e/install-action@1e92d770c6340277df6061c02ea83023223126f5 # v2.44.5
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Assert Test Coverage Ceiling (Min 90%)
+        run: cargo llvm-cov --workspace --all-features --fail-under 90

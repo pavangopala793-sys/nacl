@@ -1,0 +1,30 @@
+name: Nightly Fuzz Testing
+
+on:
+  schedule:
+    - cron: '0 0 * * *' # Executes daily at exactly midnight UTC
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Continuous Stress Parsing Loop
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Control
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Initialize Nightly Compiler Frame
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+          components: llvm-tools-preview
+
+      - name: Fetch Pre-Compiled Fuzz Subsystem
+        uses: taiki-e/install-action@1e92d770c6340277df6061c02ea83023223126f5 # v2.44.5
+        with:
+          tool: cargo-fuzz
+
+      - name: Execute Fuzzer Stress Cycle (30-Minute Boundary)
+        run: cargo fuzz run parse_infra_target -- -max_total_time=1800
