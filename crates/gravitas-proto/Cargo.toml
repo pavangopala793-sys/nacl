@@ -4,5 +4,8 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 # Leaves of the DAG, no local dependencies.

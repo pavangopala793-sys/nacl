@@ -6,21 +6,17 @@ targets = [
 ]
 
 [licenses]
-unlicensed = "deny"
 allow = [
     "MIT",
     "Apache-2.0",
     "BSD-3-Clause",
     "ISC"
 ]
-copyleft = "deny"
 
 [advisories]
-vulnerability = "deny"
 unmaintained = "all"
-notice = "warn"
 ignore = []
 
 [bans]
 multiple-versions = "warn" # Blocks binary bloat and state sync type conflicts
-wildcards = "deny"          # Forces absolute exact semantic version bounds
+wildcards = "deny"         # Forces absolute exact semantic version bounds

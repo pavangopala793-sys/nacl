@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 gravitas-sal = { path = "../gravitas-sal" }
 serde = { workspace = true }

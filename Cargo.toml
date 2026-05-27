@@ -16,8 +16,18 @@ authors = ["AI Bot <bot@example.com>"]
 unsafe_code = "deny"
 
 [workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
 unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
 indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+unused_self = "allow"
+cast_possible_wrap = "allow"
 
 [workspace.dependencies]
 tokio = { version = "1.35", features = ["full"] }
