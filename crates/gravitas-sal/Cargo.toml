@@ -5,4 +5,8 @@ edition.workspace = true
 authors.workspace = true
 
 [dependencies]
-gravitas-proto = { path = "../gravitas-proto" }
+gravitas-proto = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+
