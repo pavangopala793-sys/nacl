@@ -1,0 +1,75 @@
+name: AI Pull Request Reviewer
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  pull-requests: write
+  contents: read
+
+jobs:
+  ai-review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Get PR Diff
+        id: diff
+        run: |
+          # Fetch base branch to perform diff comparison
+          git fetch origin ${{ github.base_ref }}
+          git diff origin/${{ github.base_ref }}...HEAD > pr_diff.txt
+          
+          # Truncate the diff if it is too large for context limits
+          head -c 20000 pr_diff.txt > pr_diff_truncated.txt
+
+      - name: Call Gemini API for Review
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # Read the diff content safely escaping it for JSON
+          DIFF_CONTENT=$(cat pr_diff_truncated.txt | jq -s -R .)
+          
+          # Construct the review prompt
+          PROMPT="You are a senior developer and AI code reviewer. Please analyze this Pull Request diff. 
+          Provide constructive feedback on:
+          1. Potential bugs or edge cases
+          2. Code quality, structure, and readability
+          3. Security vulnerabilities (like credential leaks)
+          4. Performance or memory allocation inefficiencies
+          
+          Keep your response structured, professional, and clear.
+          
+          PR Title: $PR_TITLE
+          PR Description: $PR_BODY
+          
+          Diff:
+          $DIFF_CONTENT"
+          
+          # Construct JSON Payload for the Gemini model
+          PAYLOAD=$(jq -n --arg prompt "$PROMPT" '{contents: [{parts: [{text: $prompt}]}]}')
+          
+          # Send request to Gemini Flash (high-speed content generation)
+          RESPONSE=$(curl -s -X POST \
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$GEMINI_API_KEY" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD")
+            
+          # Extract the generated review markdown text
+          REVIEW_TEXT=$(echo "$RESPONSE" | jq -r '.candidates[0].content.parts[0].text')
+          
+          # Save review
+          echo "### 🤖 AI Agent Pull Request Review" > review_feedback.md
+          echo "" >> review_feedback.md
+          echo "$REVIEW_TEXT" >> review_feedback.md
+
+      - name: Post Review Comment to PR
+        uses: mshick/add-pr-comment@v2
+        with:
+          message-path: review_feedback.md
