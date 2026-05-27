@@ -7,6 +7,39 @@ pub enum GovernanceError {
     MissingRequiredSignatures,
 }
 
+impl std::fmt::Display for GovernanceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GovernanceError::InvalidPublicKeyFormat(s) => {
+                write!(f, "Invalid public key format: {s}")
+            }
+            GovernanceError::InvalidSignatureFormat(s) => {
+                write!(f, "Invalid signature format: {s}")
+            }
+            GovernanceError::CryptographicVerificationFailed => {
+                write!(f, "Cryptographic verification failed")
+            }
+            GovernanceError::QuorumNotReached { required, valid_found } => {
+                write!(f, "Quorum not reached: required {required}, valid found {valid_found}")
+            }
+            GovernanceError::MissingRequiredSignatures => write!(f, "Missing required signatures"),
+        }
+    }
+}
+
+impl std::error::Error for GovernanceError {}
+
+impl From<GovernanceError> for LedgerError {
+    fn from(err: GovernanceError) -> Self {
+        match err {
+            GovernanceError::QuorumNotReached { required, valid_found } => {
+                LedgerError::GovernanceQuorumViolation { expected: required, actual: valid_found }
+            }
+            _ => LedgerError::Governance(err.to_string()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum LedgerError {
     FileNotFound,

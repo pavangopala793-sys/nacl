@@ -1,4 +1,4 @@
-use crate::error::LedgerError;
+use crate::error::{GovernanceError, LedgerError};
 use crate::LineageLedger;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use std::collections::HashSet;
@@ -17,9 +17,9 @@ impl GravitasGovernanceGate {
     ) -> Result<(), LedgerError> {
         if let Some(outage_ticket_id) = emergency_bypass_tag {
             if outage_ticket_id.trim().is_empty() {
-                return Err(LedgerError::Governance(
+                return Err(LedgerError::from(GovernanceError::InvalidPublicKeyFormat(
                     "Break-glass execution aborted: Empty tag".into(),
-                ));
+                )));
             }
             return Err(LedgerError::EmergencyBypassTriggered {
                 ticket_id: outage_ticket_id.trim().to_string(),
@@ -31,32 +31,53 @@ impl GravitasGovernanceGate {
         }
 
         let config = &ledger.governance_configuration;
-        let trusted_keys: HashSet<&String> = config.trusted_admin_public_keys.iter().collect();
+        // Normalize trusted admin keys to lowercase to be case-insensitive
+        let trusted_keys: HashSet<String> =
+            config.trusted_admin_public_keys.iter().map(|k| k.to_lowercase()).collect();
         let mut verified_count = 0;
         let mut tracked_signers = HashSet::new();
 
         for (pk_hex, sig_hex) in raw_signatures {
-            if !trusted_keys.contains(&pk_hex) {
-                continue;
-            }
-            if !tracked_signers.insert(pk_hex.clone()) {
-                continue;
+            // Early break if the required quorum has already been satisfied
+            if verified_count >= config.min_signatures_required {
+                break;
             }
 
-            let pk_bytes = hex::decode(&pk_hex)
-                .map_err(|_| LedgerError::Governance(format!("Invalid PK: {pk_hex}")))?;
-            let sig_bytes = hex::decode(&sig_hex)
-                .map_err(|_| LedgerError::Governance(format!("Invalid Sig: {sig_hex}")))?;
+            let pk_hex_lower = pk_hex.to_lowercase();
+            if !trusted_keys.contains(&pk_hex_lower) {
+                continue;
+            }
+            if !tracked_signers.insert(pk_hex_lower) {
+                continue;
+            }
 
-            let pk_array: [u8; 32] = pk_bytes
-                .try_into()
-                .map_err(|_| LedgerError::Governance("PK must be 32 bytes".into()))?;
-            let sig_array: [u8; 64] = sig_bytes
-                .try_into()
-                .map_err(|_| LedgerError::Governance("Sig must be 64 bytes".into()))?;
+            let pk_bytes = hex::decode(&pk_hex).map_err(|_| {
+                LedgerError::from(GovernanceError::InvalidPublicKeyFormat(format!(
+                    "Invalid PK: {pk_hex}"
+                )))
+            })?;
+            let sig_bytes = hex::decode(&sig_hex).map_err(|_| {
+                LedgerError::from(GovernanceError::InvalidSignatureFormat(format!(
+                    "Invalid Sig: {sig_hex}"
+                )))
+            })?;
 
-            let public_key = VerifyingKey::from_bytes(&pk_array)
-                .map_err(|_| LedgerError::Governance("Malformed curve point blocked".into()))?;
+            let pk_array: [u8; 32] = pk_bytes.try_into().map_err(|_| {
+                LedgerError::from(GovernanceError::InvalidPublicKeyFormat(
+                    "PK must be 32 bytes".into(),
+                ))
+            })?;
+            let sig_array: [u8; 64] = sig_bytes.try_into().map_err(|_| {
+                LedgerError::from(GovernanceError::InvalidSignatureFormat(
+                    "Sig must be 64 bytes".into(),
+                ))
+            })?;
+
+            let public_key = VerifyingKey::from_bytes(&pk_array).map_err(|_| {
+                LedgerError::from(GovernanceError::InvalidPublicKeyFormat(
+                    "Malformed curve point blocked".into(),
+                ))
+            })?;
             let signature = Signature::from_bytes(&sig_array);
 
             if public_key.verify(commit_payload, &signature).is_ok() {
@@ -65,10 +86,10 @@ impl GravitasGovernanceGate {
         }
 
         if verified_count < config.min_signatures_required {
-            return Err(LedgerError::GovernanceQuorumViolation {
-                expected: config.min_signatures_required,
-                actual: verified_count,
-            });
+            return Err(LedgerError::from(GovernanceError::QuorumNotReached {
+                required: config.min_signatures_required,
+                valid_found: verified_count,
+            }));
         }
         Ok(())
     }

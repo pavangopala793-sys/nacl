@@ -2,8 +2,9 @@ name: Auto Create Pull Request
 
 on:
   push:
-    branches-ignore:
-      - main
+    branches:
+      - '**'
+      - '!main'
 
 permissions:
   pull-requests: write
