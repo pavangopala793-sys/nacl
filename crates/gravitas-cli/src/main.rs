@@ -1,6 +1,7 @@
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::expect_used)]
 #![deny(clippy::pedantic)]
+// TODO: Phase out allowed pedantic lints progressively
 #![allow(
     clippy::missing_errors_doc,
     clippy::missing_panics_doc,

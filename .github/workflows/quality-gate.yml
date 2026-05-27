@@ -19,6 +19,9 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
       - name: Verify Code Formatting
         run: cargo fmt --check
 
@@ -27,3 +30,8 @@ jobs:
 
       - name: Execute Deterministic Unit Tests
         run: cargo test --workspace
+
+      - name: Dependency Vulnerability Audit
+        uses: rustsec/audit-check@v1.4.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
