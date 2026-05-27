@@ -96,7 +96,7 @@ impl GravitasGovernanceGate {
             let signature = Signature::from_bytes(&sig_array);
 
             if public_key.verify(commit_payload, &signature).is_ok() {
-                verified_count += 1;
+                verified_count = verified_count.saturating_add(1);
             }
         }
 
@@ -114,6 +114,14 @@ impl GravitasGovernanceGate {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::pedantic
+)]
 mod tests {
     use super::*;
     use crate::GovernanceConfig;
@@ -262,6 +270,58 @@ mod tests {
                 assert!(msg.contains("Empty tag"));
             }
             _ => panic!("Expected Governance error on empty emergency bypass tag"),
+        }
+    }
+
+    #[test]
+    fn test_untrusted_signer_ignored() {
+        let mut csprng = OsRng;
+        let key1 = SigningKey::generate(&mut csprng);
+        let pk1_hex = hex::encode(key1.verifying_key().to_bytes());
+        let payload = b"payload";
+        let sig1_hex = hex::encode(key1.sign(payload).to_bytes());
+
+        // Setup ledger where pk1 is NOT in trusted keys
+        let ledger = setup_test_ledger(1, vec!["untrusted_key_hex".to_string()]);
+        let result = GravitasGovernanceGate::verify_signature_bundle(
+            &ledger,
+            payload,
+            vec![(pk1_hex, sig1_hex)],
+            true,
+            None,
+        );
+        assert!(matches!(
+            result,
+            Err(LedgerError::GovernanceQuorumViolation { expected: 1, actual: 0 })
+        ));
+    }
+
+    #[test]
+    fn test_no_auth_required() {
+        let ledger = setup_test_ledger(1, vec![]);
+        let result = GravitasGovernanceGate::verify_signature_bundle(
+            &ledger,
+            b"payload",
+            vec![],
+            false,
+            None,
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_invalid_hex_ignored_and_first_error_preserved() {
+        let pk_hex = "0000000000000000000000000000000000000000000000000000000000000000".to_string();
+        let ledger = setup_test_ledger(2, vec![pk_hex.clone()]);
+        let raw_sigs = vec![(pk_hex, "invalid_hex_sig".to_string())];
+        let result = GravitasGovernanceGate::verify_signature_bundle(
+            &ledger, b"payload", raw_sigs, true, None,
+        );
+        match result {
+            Err(LedgerError::Governance(msg)) => {
+                assert!(msg.contains("Invalid Sig"));
+            }
+            _ => panic!("Expected Governance error on invalid hex signature"),
         }
     }
 }

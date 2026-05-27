@@ -1,37 +1,70 @@
-name: CI/CD Pipeline
+name: Production Engine Gate
 
 on:
   push:
-    branches: [ main, feature/* ]
+    branches: [ main, staging ]
   pull_request:
     branches: [ main ]
 
-env:
-  CARGO_TERM_COLOR: always
+# Global security baseline: Deny write permissions by default
+permissions:
+  contents: read
 
 jobs:
-  validate:
+  audit_and_lint:
+    name: Static Analysis & Supply Chain Shield
     runs-on: ubuntu-latest
-
     steps:
-    - uses: actions/checkout@v4
+      - name: Checkout Source Control
+        uses: actions/checkout@v4
 
-    - name: Set up Rust stable
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        components: rustfmt, clippy
+      - name: Initialize Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
 
-    - name: Rust Cache
-      uses: Swatinem/rust-cache@v2
+      - name: Stateful Cargo Dependency Cache
+        uses: swatinem/rust-cache@v2
 
-    - name: Verify Formatting
-      run: cargo fmt --check
+      - name: Fetch Pre-Compiled Tooling (Zero-Compile Delay)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-audit
 
-    - name: Run Clippy Lints
-      run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Assert Non-Test Compilation Integrity
+        run: cargo check --workspace --all-targets --all-features
 
-    - name: Build Workspace (Release)
-      run: cargo build --workspace --release
+      - name: Enforce Strict Code Formatting Invariants
+        run: cargo fmt --all -- --check
 
-    - name: Run Tests
-      run: cargo test --workspace
+      - name: Audit Vulnerability Database
+        run: cargo audit
+
+      - name: Scan Licenses, Advisories, and Duplicate Dependencies
+        run: cargo deny check
+
+      - name: Execute Aggressive Memory-Safe Linting Matrix
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  test_and_coverage:
+    name: Core Test Suites & Differential Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Control
+        uses: actions/checkout@v4
+
+      - name: Initialize Profile Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - name: Stateful Cargo Build Cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Fetch Pre-Compiled Coverage Engine
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Assert Test Coverage Ceiling (Min 90%)
+        run: cargo llvm-cov --package gravitas-engine --all-features --fail-under-lines 90

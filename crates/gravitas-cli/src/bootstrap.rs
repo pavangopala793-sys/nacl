@@ -413,7 +413,10 @@ fn parse_index_columns(index_def: &str) -> String {
     if let Some(start) = index_def.rfind('(') {
         if let Some(end) = index_def.rfind(')') {
             if start < end {
-                return index_def[start + 1..end].trim().to_string();
+                let start_plus_1 = start.saturating_add(1);
+                if let Some(slice) = index_def.get(start_plus_1..end) {
+                    return slice.trim().to_string();
+                }
             }
         }
     }
@@ -422,16 +425,19 @@ fn parse_index_columns(index_def: &str) -> String {
 
 fn verify_postgres_version(version_str: &str) -> Result<(), String> {
     if let Some(pos) = version_str.find("PostgreSQL ") {
-        let version_part = &version_str[pos + 11..];
-        let major_str: String = version_part.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if let Ok(major) = major_str.parse::<u32>() {
-            if major < 14 {
-                return Err(format!(
-                    "Unsupported Version: PostgreSQL {} is older than mandated v14+",
-                    major
-                ));
+        let pos_plus_11 = pos.saturating_add(11);
+        if let Some(version_part) = version_str.get(pos_plus_11..) {
+            let major_str: String =
+                version_part.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(major) = major_str.parse::<u32>() {
+                if major < 14 {
+                    return Err(format!(
+                        "Unsupported Version: PostgreSQL {} is older than mandated v14+",
+                        major
+                    ));
+                }
+                return Ok(());
             }
-            return Ok(());
         }
     }
     Err("Unsupported Version: Could not determine PostgreSQL version from server".to_string())

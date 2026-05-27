@@ -136,7 +136,12 @@ impl LineageOrchestrator for LineageLedger {
             }
 
             if idx > 0 {
-                let prev_epoch = &self.epochs[idx - 1];
+                let prev_idx = idx.saturating_sub(1);
+                let prev_epoch = self.epochs.get(prev_idx).ok_or_else(|| {
+                    LedgerError::InvalidEpochSequence(format!(
+                        "Missing previous epoch at index {prev_idx}"
+                    ))
+                })?;
                 if epoch.parent_hash != prev_epoch.schema_hash {
                     return Err(LedgerError::CryptographicMismatchedChain(format!(
                         "Cryptographic back-link mismatch at Epoch {}: parent_hash '{}' does not match Epoch {}'s schema_hash '{}'",
@@ -162,7 +167,7 @@ impl LineageOrchestrator for LineageLedger {
         let schema_hash = hex::encode(hasher.finalize());
 
         let (id, parent_hash) = if let Some(last) = self.epochs.last() {
-            (last.id + 1, last.schema_hash.clone())
+            (last.id.saturating_add(1), last.schema_hash.clone())
         } else {
             (0, "genesis".to_string())
         };
@@ -178,13 +183,18 @@ impl LineageOrchestrator for LineageLedger {
                 if let Some(pos) = schema_infra_content.find("@break_glass_emergency_bypass") {
                     let sub = &schema_infra_content[pos..];
                     if let Some(start_quote) = sub.find('"') {
-                        let remainder = &sub[start_quote + 1..];
+                        let start_quote_plus_1 = start_quote.saturating_add(1);
+                        let remainder = sub.get(start_quote_plus_1..).ok_or_else(|| {
+                            LedgerError::SerializationError(
+                                "Invalid emergency tag boundaries".into(),
+                            )
+                        })?;
                         if let Some(end_quote) = remainder.find('"') {
                             let ticket_id = remainder[..end_quote].to_string();
                             Some(EmergencyBypassMetadata {
                                 outage_ticket_id: ticket_id,
                                 timestamp,
-                                review_deadline: timestamp + 86400,
+                                review_deadline: timestamp.saturating_add(86400),
                                 is_resolved: false,
                             })
                         } else {
@@ -216,7 +226,14 @@ impl LineageOrchestrator for LineageLedger {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::pedantic)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::pedantic
+)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
@@ -306,7 +323,99 @@ mod tests {
         assert!(epoch.emergency_bypass.is_some());
         let bypass = epoch.emergency_bypass.as_ref().unwrap();
         assert_eq!(bypass.outage_ticket_id, "OUTAGE-101");
-        assert_eq!(bypass.review_deadline, bypass.timestamp + 86400);
+        assert_eq!(bypass.review_deadline, bypass.timestamp.saturating_add(86400));
         assert!(!bypass.is_resolved);
+    }
+
+    #[test]
+    fn test_load_ledger_file_not_found() {
+        let path = Path::new("non_existent_ledger_file_xyz.json");
+        let res = LineageLedger::load_ledger(path);
+        assert!(matches!(res, Err(LedgerError::FileNotFound)));
+    }
+
+    #[test]
+    fn test_load_ledger_invalid_json() {
+        let temp_dir = std::env::temp_dir();
+        let path = temp_dir.join("invalid_ledger.json");
+        let mut file = File::create(&path).unwrap();
+        file.write_all(b"not a valid json").unwrap();
+
+        let res = LineageLedger::load_ledger(&path);
+        assert!(matches!(res, Err(LedgerError::SerializationError(_))));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_epoch_sequence_mismatch() {
+        let ledger = LineageLedger {
+            lineage_version: "1.0".to_string(),
+            governance_configuration: GovernanceConfig {
+                min_signatures_required: 1,
+                trusted_admin_public_keys: vec!["key".to_string()],
+            },
+            epochs: vec![
+                Epoch {
+                    id: 0,
+                    timestamp: 123,
+                    parent_hash: "genesis".to_string(),
+                    schema_hash: "hash0".to_string(),
+                    author_metadata: "orchestrator".to_string(),
+                    rename_mappings: vec![],
+                    passthrough_entities: BTreeMap::new(),
+                    emergency_bypass: None,
+                },
+                Epoch {
+                    id: 2, // invalid sequence jump from 0 to 2
+                    timestamp: 124,
+                    parent_hash: "hash0".to_string(),
+                    schema_hash: "hash1".to_string(),
+                    author_metadata: "orchestrator".to_string(),
+                    rename_mappings: vec![],
+                    passthrough_entities: BTreeMap::new(),
+                    emergency_bypass: None,
+                },
+            ],
+        };
+        let res = ledger.verify_chain_integrity();
+        assert!(matches!(res, Err(LedgerError::InvalidEpochSequence(_))));
+    }
+
+    #[test]
+    fn test_save_and_load_ledger() {
+        let temp_dir = std::env::temp_dir();
+        let path = temp_dir.join("save_load_ledger.json");
+
+        let mut ledger = LineageLedger {
+            lineage_version: "1.0".to_string(),
+            governance_configuration: GovernanceConfig {
+                min_signatures_required: 1,
+                trusted_admin_public_keys: vec!["key".to_string()],
+            },
+            epochs: Vec::new(),
+        };
+        ledger.commit_epoch("table \"users\" {}", vec![], BTreeMap::new(), None).unwrap();
+
+        ledger.save_ledger(&path).unwrap();
+
+        let loaded = LineageLedger::load_ledger(&path).unwrap();
+        assert_eq!(ledger, loaded);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    struct MockStorage;
+    impl StorageAbstraction for MockStorage {
+        fn query(&self, _query_string: &str) -> Result<String, String> {
+            Ok("mocked".to_string())
+        }
+    }
+
+    #[test]
+    fn test_empty_compile_error() {
+        let storage = MockStorage;
+        let engine = GravitasEngine::new(storage);
+        let res = engine.compile("");
+        assert!(res.is_err());
     }
 }
