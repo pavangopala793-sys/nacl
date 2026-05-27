@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/gravitas-cli",
+    "crates/gravitas-engine",
+    "crates/gravitas-sal",
+    "crates/gravitas-proto",
+]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+authors = ["AI Bot <bot@example.com>"]
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+indexing_slicing = "deny"
+
