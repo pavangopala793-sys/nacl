@@ -19,3 +19,16 @@ unsafe_code = "deny"
 unwrap_used = "deny"
 indexing_slicing = "deny"
 
+[workspace.dependencies]
+tokio = { version = "1.35", features = ["full"] }
+clap = { version = "4.4", features = ["derive"] }
+sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "postgres"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+hex = "0.4"
+dotenvy = "0.15"
+gravitas-proto = { path = "crates/gravitas-proto" }
+gravitas-sal = { path = "crates/gravitas-sal" }
+gravitas-engine = { path = "crates/gravitas-engine" }
+

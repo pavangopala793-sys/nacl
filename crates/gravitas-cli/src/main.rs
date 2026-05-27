@@ -1,23 +1,49 @@
 // gravitas-cli: Human/Agent entrypoint, command-line arguments, terminal formatting.
 
-use gravitas_engine::GravitasEngine;
-use gravitas_sal::StorageAbstraction;
+mod bootstrap;
+mod commands;
 
-struct MockStorage;
+use clap::{Parser, Subcommand};
 
-impl StorageAbstraction for MockStorage {
-    fn query(&self, query_string: &str) -> Result<String, String> {
-        Ok(format!("Mock response for: {}", query_string))
-    }
+#[derive(Parser)]
+#[command(name = "gravitas")]
+#[command(about = "Gravitas Bootstrap CLI", version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
 }
 
-fn main() {
-    println!("Initializing gravitas-cli...");
-    let storage = MockStorage;
-    let engine = GravitasEngine::new(storage);
+#[derive(Subcommand)]
+enum Commands {
+    /// Generates the empty workspace skeleton files (schema.infra, schema.lineage.json)
+    Init {
+        /// Force overwrite of existing files
+        #[arg(long, short)]
+        force: bool,
+    },
+    /// Connects to the database and generates baseline state
+    Bootstrap {
+        /// PostgreSQL DSN connection URL
+        #[arg(long)]
+        dsn: Option<String>,
 
-    match engine.compile("SELECT * FROM schema;") {
-        Ok(result) => println!("Success: {}", result),
-        Err(e) => eprintln!("Error: {}", e),
+        /// PostgreSQL Schema name to introspect (defaults to "public")
+        #[arg(long, short)]
+        schema: Option<String>,
+    },
+}
+
+#[tokio::main]
+async fn main() {
+    let cli = Cli::parse();
+
+    let result = match cli.command {
+        Commands::Init { force } => commands::run_init(force),
+        Commands::Bootstrap { dsn, schema } => commands::run_bootstrap_cmd(dsn, schema).await,
+    };
+
+    if let Err(e) = result {
+        eprintln!("{}", e);
+        std::process::exit(1);
     }
 }
