@@ -509,6 +509,10 @@ name = "gravitas-engine"
 version = "0.1.0"
 dependencies = [
  "gravitas-sal",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
