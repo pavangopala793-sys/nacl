@@ -64,9 +64,9 @@ jobs:
           # Construct JSON Payload for the Gemini model
           PAYLOAD=$(jq -n --arg prompt "$PROMPT" '{contents: [{parts: [{text: $prompt}]}]}')
           
-          # Send request to Gemini Flash (high-speed content generation)
+          # Send request to Gemini Pro 3.1 (flagship reasoning model)
           RESPONSE=$(curl -s -X POST \
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$GEMINI_API_KEY" \
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro:generateContent?key=$GEMINI_API_KEY" \
             -H "Content-Type: application/json" \
             -d "$PAYLOAD")
             
