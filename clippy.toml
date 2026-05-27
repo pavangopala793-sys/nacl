@@ -1,0 +1,9 @@
+# clippy.toml - Workspace Lint Configuration
+# Specific clippy lints are configured and denied in the workspace Cargo.toml under [workspace.lints.clippy].
+# This file is used to configure settings for those lints.
+
+# Enforce MSRV (Minimum Supported Rust Version)
+msrv = "1.74.0"
+
+# Allow API breaks for internal development
+avoid-breaking-exported-api = false

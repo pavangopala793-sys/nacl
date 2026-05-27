@@ -1,0 +1,8 @@
+[package]
+name = "gravitas-sal"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+gravitas-proto = { path = "../gravitas-proto" }

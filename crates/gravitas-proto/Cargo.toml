@@ -1,0 +1,8 @@
+[package]
+name = "gravitas-proto"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+# Leaves of the DAG, no local dependencies.
