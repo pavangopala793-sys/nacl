@@ -33,6 +33,15 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
+          # 1. Check if the API key secret is missing
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "### 🤖 AI Agent Pull Request Review" > review_feedback.md
+            echo "" >> review_feedback.md
+            echo "⚠️ **Error:** The \`GEMINI_API_KEY\` secret is not configured in your GitHub repository." >> review_feedback.md
+            echo "Please go to **Settings -> Secrets and variables -> Actions** to add it, then trigger this workflow again." >> review_feedback.md
+            exit 0
+          fi
+
           # Read the diff content safely escaping it for JSON
           DIFF_CONTENT=$(cat pr_diff_truncated.txt | jq -s -R .)
           
@@ -64,7 +73,19 @@ jobs:
           # Extract the generated review markdown text
           REVIEW_TEXT=$(echo "$RESPONSE" | jq -r '.candidates[0].content.parts[0].text')
           
-          # Save review
+          # 2. Check if the response contains an error or parsed as null
+          if [ "$REVIEW_TEXT" = "null" ] || [ -z "$REVIEW_TEXT" ]; then
+            echo "### 🤖 AI Agent Pull Request Review" > review_feedback.md
+            echo "" >> review_feedback.md
+            echo "⚠️ **Error:** Failed to generate review content from the Gemini API." >> review_feedback.md
+            echo "#### Diagnostic API Response:" >> review_feedback.md
+            echo "\`\`\`json" >> review_feedback.md
+            echo "$RESPONSE" >> review_feedback.md
+            echo "\`\`\`" >> review_feedback.md
+            exit 0
+          fi
+
+          # Save successful review
           echo "### 🤖 AI Agent Pull Request Review" > review_feedback.md
           echo "" >> review_feedback.md
           echo "$REVIEW_TEXT" >> review_feedback.md
