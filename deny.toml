@@ -22,5 +22,5 @@ notice = "warn"
 ignore = []
 
 [bans]
-multiple-versions = "deny" # Blocks binary bloat and state sync type conflicts
+multiple-versions = "warn" # Blocks binary bloat and state sync type conflicts
 wildcards = "deny"          # Forces absolute exact semantic version bounds

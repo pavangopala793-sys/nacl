@@ -216,7 +216,14 @@ impl LineageOrchestrator for LineageLedger {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::pedantic)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::pedantic
+)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
