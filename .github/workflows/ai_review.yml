@@ -71,12 +71,18 @@ jobs:
                 parts: [{
                   text: ($prompt + "\n\n<pr_title>\n" + $title + "\n</pr_title>\n\n<pr_description>\n" + $body + "\n</pr_description>\n\n<pr_diff>\n" + $diff + "\n</pr_diff>")
                 }]
-              }]
+              }],
+              safetySettings: [
+                { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
+                { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
+                { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
+                { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" }
+              ]
             }')
           
-          # 4. Send request to Gemini Pro 3.1 Preview using secure HTTP headers
+          # 4. Send request to Gemini Pro 3.1 using secure HTTP headers
           RESPONSE=$(curl -s -X POST \
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro-preview:generateContent" \
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro:generateContent" \
             -H "x-goog-api-key: $GEMINI_API_KEY" \
             -H "Content-Type: application/json" \
             -d "$PAYLOAD")
