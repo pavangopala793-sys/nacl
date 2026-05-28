@@ -268,6 +268,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_all_symbols_and_keywords() {
+        let source =
+            "=: ,{}() table column index type @allow_data_loss @break_glass_emergency_bypass";
+        let mut tokenizer = Tokenizer::new(source);
+
+        let expected_kinds = vec![
+            TokenKind::Assign,
+            TokenKind::Colon,
+            TokenKind::Comma,
+            TokenKind::LeftBrace,
+            TokenKind::RightBrace,
+            TokenKind::LeftParen,
+            TokenKind::RightParen,
+            TokenKind::Table,
+            TokenKind::Column,
+            TokenKind::Index,
+            TokenKind::Type,
+            TokenKind::AllowDataLoss,
+            TokenKind::BreakGlassEmergencyBypass,
+        ];
+
+        for expected in expected_kinds {
+            let token = tokenizer.next_token().unwrap().unwrap();
+            assert_eq!(token.kind, expected);
+        }
+
+        assert!(tokenizer.next_token().unwrap().is_none());
+    }
+
+    #[test]
     fn test_maximal_munch_annotation_collision() {
         let mut tokenizer = Tokenizer::new("@allow_data_loss_mitigation");
         let token = tokenizer.next_token().unwrap().unwrap();
@@ -298,5 +328,62 @@ mod tests {
         assert_eq!(t3.kind, TokenKind::NumericLiteral);
         assert_eq!(t3.lexeme, "255");
         assert_eq!(t4.kind, TokenKind::RightParen);
+    }
+
+    #[test]
+    fn test_comments_and_whitespace() {
+        let source = "  // first comment\n  table  // second comment\n  _user_id";
+        let mut tokenizer = Tokenizer::new(source);
+
+        let t1 = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(t1.kind, TokenKind::Table);
+        assert_eq!(t1.lexeme, "table");
+
+        let t2 = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(t2.kind, TokenKind::Identifier);
+        assert_eq!(t2.lexeme, "_user_id");
+
+        assert!(tokenizer.next_token().unwrap().is_none());
+    }
+
+    #[test]
+    fn test_comment_at_eof_no_newline() {
+        let source = "table // end comment";
+        let mut tokenizer = Tokenizer::new(source);
+
+        let t1 = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(t1.kind, TokenKind::Table);
+
+        assert!(tokenizer.next_token().unwrap().is_none());
+    }
+
+    #[test]
+    fn test_unclosed_string_literal_error() {
+        let mut tokenizer = Tokenizer::new("\"unclosed string");
+        let res = tokenizer.next_token();
+        assert!(res.is_err());
+        let err = res.unwrap_err();
+        assert!(
+            matches!(err, LedgerError::Governance(ref msg) if msg.contains("Unclosed string literal"))
+        );
+    }
+
+    #[test]
+    fn test_lexical_identification_error() {
+        let mut tokenizer = Tokenizer::new("#invalid");
+        let res = tokenizer.next_token();
+        assert!(res.is_err());
+        let err = res.unwrap_err();
+        assert!(
+            matches!(err, LedgerError::Governance(ref msg) if msg.contains("Lexical identification error"))
+        );
+    }
+
+    #[test]
+    fn test_unknown_annotation_detection() {
+        let mut tokenizer = Tokenizer::new("@unsupported_annotation");
+        let token = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(token.kind, TokenKind::UnknownAnnotation);
+        assert_eq!(token.lexeme, "@unsupported_annotation");
     }
 }
