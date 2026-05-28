@@ -6,7 +6,7 @@ const path = require('path');
 const https = require('https');
 
 const DOC_URL = 'https://docs.google.com/document/d/1jw6vHEES8Ltorqg571c-MLoi0XYE7vRFdSWfSMWIxwQ/export?format=txt&tab=t.7kxpjlezy58z';
-const GRAVITAN_DIR = '/home/pavan/Documents/gravitan';
+const GRAVITAN_DIR = process.env.GITHUB_WORKSPACE || __dirname;
 
 function validateCommandSafety(cmd) {
   const lines = cmd.split('\n');

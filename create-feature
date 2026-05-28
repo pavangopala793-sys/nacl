@@ -1,0 +1,50 @@
+#!/bin/bash
+TICKET=$1
+if [ -z "$TICKET" ]; then
+  # Try to extract from the command name itself if called via a symlink
+  CMD_NAME=$(basename "$0")
+  if [[ "$CMD_NAME" =~ create-feature-([0-9]+) ]]; then
+    TICKET="${BASH_REMATCH[1]}"
+  else
+    echo "Usage: create-feature [ticket_number]  or  create-feature-[ticket_number]"
+    exit 1
+  fi
+fi
+
+GRAVITAN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+echo "📂 Navigating to Gravitan folder: $GRAVITAN_DIR..."
+cd "$GRAVITAN_DIR" || { echo "Error: Could not navigate to $GRAVITAN_DIR"; exit 1; }
+
+echo "================================================================================"
+echo "🛡️  VERIFYING ENTERPRISE QUALITY GATE / CODE QUALITY & SAFETY VERIFICATION..."
+echo "================================================================================"
+
+echo "👉 Running cargo fmt --check..."
+if ! cargo fmt --check; then
+  echo "❌ Enterprise Quality Gate Failure: cargo fmt check failed!"
+  echo "Please run 'cargo fmt --all' to fix formatting errors before starting work."
+  exit 1
+fi
+
+echo "👉 Running cargo clippy..."
+if ! cargo clippy --workspace --all-targets -- -D warnings; then
+  echo "❌ Enterprise Quality Gate Failure: cargo clippy warnings or errors found!"
+  exit 1
+fi
+
+echo "👉 Running cargo test..."
+if ! cargo test --workspace; then
+  echo "❌ Enterprise Quality Gate Failure: workspace tests failed!"
+  exit 1
+fi
+
+echo "✅ Enterprise Quality Gate Passed! Codebase is compiling, warning-free, and healthy."
+echo "================================================================================"
+
+echo "🔄 Checking out main and pulling latest changes..."
+git checkout main || { echo "Error: Failed to checkout main"; exit 1; }
+git pull origin main || { echo "Error: Failed to pull origin main"; exit 1; }
+
+BRANCH="feature/ticket-$TICKET"
+echo "🚀 Creating and switching to new feature branch $BRANCH..."
+git checkout "$BRANCH" 2>/dev/null || git checkout -b "$BRANCH" || { echo "Error: Failed to switch to branch $BRANCH"; exit 1; }
