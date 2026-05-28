@@ -1,0 +1,59 @@
+name: Auto Update PR Details
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  pull-requests: write
+  contents: read
+
+jobs:
+  update-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Read ticketinfo.txt
+        id: read-ticket
+        run: |
+          if [ -f "ticketinfo.txt" ]; then
+            # Parse Title and Description
+            # Title starts with "Title: "
+            TITLE=$(grep -i "^Title:" ticketinfo.txt | sed 's/^[Tt]itle:[[:space:]]*//')
+            
+            # Description starts after "Description: "
+            DESC=$(sed -n '/^[Dd]escription:/,$p' ticketinfo.txt | sed 's/^[Dd]escription:[[:space:]]*//')
+            
+            # Save to temporary files to handle multi-line strings safely
+            echo "$TITLE" > pr_title.txt
+            echo "$DESC" > pr_desc.txt
+            
+            echo "has_ticket=true" >> $GITHUB_OUTPUT
+          else
+            echo "ticketinfo.txt not found"
+            echo "has_ticket=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Update Pull Request Details via API
+        if: steps.read-ticket.outputs.has_ticket == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_URL: ${{ github.event.pull_request.url }}
+        run: |
+          TITLE=$(cat pr_title.txt)
+          BODY=$(cat pr_desc.txt)
+          
+          # Construct JSON payload securely using jq
+          PAYLOAD=$(jq -n --arg title "$TITLE" --arg body "$BODY" '{title: $title, body: $body}')
+          
+          # Send PATCH request to GitHub API to update PR
+          curl -s -X PATCH \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Accept: application/vnd.github.v3+json" \
+            "$PR_URL" \
+            -d "$PAYLOAD"
+          
+          echo "Successfully updated Pull Request #$PR_NUMBER details from ticketinfo.txt!"
