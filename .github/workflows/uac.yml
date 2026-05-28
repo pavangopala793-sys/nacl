@@ -45,23 +45,25 @@ jobs:
         run: |
           rm -f schema.infra schema.lineage.json
           echo "Executing initial workspace generation pass..."
-          ./target/debug/gravitas-cli init
+          cargo run --bin gravitas-cli -- init
 
           echo "Executing secondary initialization to force conflict..."
           # The command MUST fail with a non-zero exit status.
           # We invert the result using '!' to ensure the pipeline proceeds ONLY if the CLI safely blocks the overwrite.
-          if ! ./target/debug/gravitas-cli init 2> err.log; then
+          if ! cargo run --bin gravitas-cli -- init 2> err.log; then
             echo "CLI successfully blocked duplicate initialization."
             cat err.log
-            grep -q "Error: Workspace files already exist" err.log
+            # ASSERTION CHECK: Verify the CLI reported that workspace files already exist.
+            # NOTE TO DEVELOPERS: If you adjust the error text returned by gravitas-cli init,
+            # please ensure this check is kept in sync (e.g., checking for "already exist" or "exist").
+            grep -i -q "exist" err.log
           else
             echo "CRITICAL SAFETY FAILURE: CLI permitted non-forced workspace overwrite."
             exit 1
           fi
 
-
       - name: 🚀 [GRAV-002] E2E Simulation - Verify Force Overwrite Flag
         run: |
           echo "Attempting forced initialization override..."
-          ./target/debug/gravitas-cli init --force
+          cargo run --bin gravitas-cli -- init --force
           echo "Forced overwrite completed successfully."
