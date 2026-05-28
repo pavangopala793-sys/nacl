@@ -8,6 +8,56 @@ const https = require('https');
 const DOC_URL = 'https://docs.google.com/document/d/1jw6vHEES8Ltorqg571c-MLoi0XYE7vRFdSWfSMWIxwQ/export?format=txt&tab=t.7kxpjlezy58z';
 const GRAVITAN_DIR = '/home/pavan/Documents/gravitan';
 
+function validateCommandSafety(cmd) {
+  const lines = cmd.split('\n');
+  
+  for (let line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    
+    // 1. Cargo commands: only allow 'cargo build' or 'cargo test' with safe flags
+    if (trimmed.startsWith('cargo ')) {
+      const isSafeCargo = /^cargo\s+(build|test)(\s+(--workspace|--all-targets|--locked|\s+))*$/.test(trimmed);
+      if (!isSafeCargo) {
+        throw new Error(`Unauthorized cargo flags: "${trimmed}"`);
+      }
+      continue;
+    }
+    
+    // 2. Safe local CLI execution
+    if (trimmed.includes('gravitas-cli')) {
+      const isSafeCli = /^(if\s+!\s+)?\.\/target\/debug\/gravitas-cli\s+init(\s+--force)?(\s+2>\s+err\.log)?(;?\s+then)?$/.test(trimmed);
+      if (!isSafeCli) {
+        throw new Error(`Unauthorized CLI execution structure: "${trimmed}"`);
+      }
+      continue;
+    }
+    
+    // 3. Simple echo statements
+    if (trimmed.startsWith('echo ')) {
+      const isSafeEcho = /^echo\s+['"].*['"]$/.test(trimmed);
+      if (!isSafeEcho) {
+        throw new Error(`Malformed echo command: "${trimmed}"`);
+      }
+      continue;
+    }
+    
+    // 4. Safe utility commands: rm, grep, cat, branch control
+    const isSafeRm = /^rm\s+-f\s+schema\.infra\s+schema\.lineage\.json$/.test(trimmed);
+    const isSafeGrep = /^grep\s+-q\s+['"]Error: Workspace files already exist['"]\s+err\.log$/.test(trimmed);
+    const isSafeCat = /^cat\s+err\.log$/.test(trimmed);
+    const isControl = /^(else|fi|then|exit\s+[0-9]+)$/.test(trimmed);
+    const isIf = /^if\s+!\s+\.\/target\/debug\/gravitas-cli\s+init\s+2>\s+err\.log;\s+then$/.test(trimmed);
+    
+    if (isSafeRm || isSafeGrep || isSafeCat || isControl || isIf) {
+      continue;
+    }
+    
+    // Any other command is an immediate violation!
+    throw new Error(`Command "${trimmed}" contains un-whitelisted executable operations.`);
+  }
+}
+
 function fetchDocText(url) {
   return new Promise((resolve, reject) => {
     function get(u) {
@@ -164,6 +214,14 @@ async function run() {
     
     console.log(`Executing commands:\n${cmd}\n`);
     
+    try {
+      validateCommandSafety(cmd);
+    } catch (secErr) {
+      console.error(`\n🛡️ SECURITY CRITICAL FAILURE: ${secErr.message}`);
+      console.error('================================================================================');
+      process.exit(1);
+    }
+
     try {
       execSync(cmd, { stdio: 'inherit' });
       console.log(`✓ Step ${i + 1} Passed!`);
