@@ -23,6 +23,7 @@ pub enum TokenKind {
     LessThan,     // <
     GreaterThan,  // >
     Minus,        // -
+    Dot,          // .
 
     // Valid Core Annotations
     AllowDataLoss,
@@ -59,7 +60,7 @@ impl<'a> Tokenizer<'a> {
     /// Advances the scanning offset and extracts the next sequential zero-allocation Token.
     #[allow(clippy::too_many_lines)]
     pub fn next_token(&mut self) -> Result<Option<Token<'a>>, LedgerError> {
-        self.skip_whitespace_and_comments();
+        self.skip_whitespace_and_comments()?;
 
         let remaining = match self.source.get(self.cursor..) {
             Some(text) if !text.is_empty() => text,
@@ -104,9 +105,18 @@ impl<'a> Tokenizer<'a> {
                 let is_negative_num = remaining
                     .get(char_len..)
                     .and_then(|t| t.chars().next())
-                    .is_some_and(|c| c.is_ascii_digit());
+                    .is_some_and(|c| c.is_ascii_digit() || c == '.');
                 if !is_negative_num {
                     yield_symbol!(self, start, char_len, TokenKind::Minus, "-");
+                }
+            }
+            '.' => {
+                let is_float = remaining
+                    .get(char_len..)
+                    .and_then(|t| t.chars().next())
+                    .is_some_and(|c| c.is_ascii_digit());
+                if !is_float {
+                    yield_symbol!(self, start, char_len, TokenKind::Dot, ".");
                 }
             }
             _ => {}
@@ -117,11 +127,17 @@ impl<'a> Tokenizer<'a> {
             && remaining
                 .get(char_len..)
                 .and_then(|t| t.chars().next())
+                .is_some_and(|c| c.is_ascii_digit() || c == '.');
+
+        let is_starting_dot_float = first_char == '.'
+            && remaining
+                .get(char_len..)
+                .and_then(|t| t.chars().next())
                 .is_some_and(|c| c.is_ascii_digit());
 
-        if first_char.is_ascii_digit() || is_negative_num {
+        if first_char.is_ascii_digit() || is_negative_num || is_starting_dot_float {
             let mut end = start + char_len;
-            let mut has_decimal = false;
+            let mut has_decimal = first_char == '.';
             let remaining_suffix = self.source.get(end..).unwrap_or("");
 
             for (idx, c) in remaining_suffix.char_indices() {
@@ -173,15 +189,22 @@ impl<'a> Tokenizer<'a> {
 
             self.cursor = end;
 
-            let kind = match lexeme {
-                "table" => TokenKind::Table,
-                "column" => TokenKind::Column,
-                "index" => TokenKind::Index,
-                "type" => TokenKind::Type,
-                "@allow_data_loss" => TokenKind::AllowDataLoss,
-                "@break_glass_emergency_bypass" => TokenKind::BreakGlassEmergencyBypass,
-                _ if lexeme.starts_with('@') => TokenKind::UnknownAnnotation,
-                _ => TokenKind::Identifier,
+            let kind = if lexeme.eq_ignore_ascii_case("table") {
+                TokenKind::Table
+            } else if lexeme.eq_ignore_ascii_case("column") {
+                TokenKind::Column
+            } else if lexeme.eq_ignore_ascii_case("index") {
+                TokenKind::Index
+            } else if lexeme.eq_ignore_ascii_case("type") {
+                TokenKind::Type
+            } else if lexeme.eq_ignore_ascii_case("@allow_data_loss") {
+                TokenKind::AllowDataLoss
+            } else if lexeme.eq_ignore_ascii_case("@break_glass_emergency_bypass") {
+                TokenKind::BreakGlassEmergencyBypass
+            } else if lexeme.starts_with('@') {
+                TokenKind::UnknownAnnotation
+            } else {
+                TokenKind::Identifier
             };
 
             return Ok(Some(Token { kind, lexeme, start_pos: start, end_pos: self.cursor }));
@@ -234,7 +257,7 @@ impl<'a> Tokenizer<'a> {
     }
 
     /// Skipping utility supporting multiple comment styles: `//`, `--`, and `/* block comments */`.
-    fn skip_whitespace_and_comments(&mut self) {
+    fn skip_whitespace_and_comments(&mut self) -> Result<(), LedgerError> {
         while let Some(remaining) = self.source.get(self.cursor..) {
             let trimmed = remaining.trim_start();
             let whitespace_len = remaining.len() - trimmed.len();
@@ -253,12 +276,16 @@ impl<'a> Tokenizer<'a> {
                 if let Some(block_end) = stripped.find("*/") {
                     self.cursor += 2 + block_end + 2;
                 } else {
-                    self.cursor = self.source.len();
+                    return Err(LedgerError::Governance(format!(
+                        "Unclosed block comment starting at position: {}",
+                        self.cursor
+                    )));
                 }
             } else {
                 break;
             }
         }
+        Ok(())
     }
 }
 
