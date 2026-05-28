@@ -51,6 +51,7 @@ pub enum LedgerError {
     Governance(String),
     GovernanceQuorumViolation { expected: u32, actual: u32 },
     EmergencyBypassTriggered { ticket_id: String },
+    RollbackExpired { ticket_id: String, expired_at: i64 },
 }
 
 impl std::fmt::Display for LedgerError {
@@ -73,6 +74,9 @@ impl std::fmt::Display for LedgerError {
             }
             LedgerError::EmergencyBypassTriggered { ticket_id } => {
                 write!(f, "Emergency Bypass Triggered: Outage Ticket {ticket_id}")
+            }
+            LedgerError::RollbackExpired { ticket_id, expired_at } => {
+                write!(f, "Rollback Expired: Outage Ticket {ticket_id} has expired at {expired_at}")
             }
         }
     }
