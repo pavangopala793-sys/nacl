@@ -1,3 +1,4 @@
+#![allow(clippy::arithmetic_side_effects)]
 use crate::error::LedgerError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -7,25 +8,25 @@ pub enum TokenKind {
     Column,
     Index,
     Type,
-    
+
     // Symbols
-    Assign,      // =
-    Colon,       // :
-    Comma,       // ,
-    LeftBrace,   // {
-    RightBrace,  // }
-    LeftParen,   // (
-    RightParen,  // )
-    
+    Assign,     // =
+    Colon,      // :
+    Comma,      // ,
+    LeftBrace,  // {
+    RightBrace, // }
+    LeftParen,  // (
+    RightParen, // )
+
     // Valid Core Annotations
     AllowDataLoss,
     BreakGlassEmergencyBypass,
-    
+
     // Zero-Allocation Dynamic Payloads
     Identifier,
     StringLiteral,
     NumericLiteral,
-    
+
     // Error Handling Token (Preserves span for downstream diagnostics)
     UnknownAnnotation,
 }
@@ -44,11 +45,13 @@ pub struct Tokenizer<'a> {
 }
 
 impl<'a> Tokenizer<'a> {
+    #[must_use]
     pub fn new(source: &'a str) -> Self {
         Self { source, cursor: 0 }
     }
 
     /// Advances the scanning offset and extracts the next sequential zero-allocation Token.
+    #[allow(clippy::too_many_lines)]
     pub fn next_token(&mut self) -> Result<Option<Token<'a>>, LedgerError> {
         self.skip_whitespace_and_comments();
 
@@ -61,19 +64,77 @@ impl<'a> Tokenizer<'a> {
         let first_char = remaining.chars().next().ok_or_else(|| {
             LedgerError::Governance("Failed to read character stream slice boundary".into())
         })?;
-        
+
         let char_len = first_char.len_utf8();
 
         // 1. Structural Glyph Splicing
         match first_char {
-            '=' => { self.cursor += char_len; return Ok(Some(Token { kind: TokenKind::Assign, lexeme: "=", start_pos: start, end_pos: self.cursor })); }
-            ':' => { self.cursor += char_len; return Ok(Some(Token { kind: TokenKind::Colon, lexeme: ":", start_pos: start, end_pos: self.cursor })); }
-            ',' => { self.cursor += char_len; return Ok(Some(Token { kind: TokenKind::Comma, lexeme: ",", start_pos: start, end_pos: self.cursor })); }
-            '{' => { self.cursor += char_len; return Ok(Some(Token { kind: TokenKind::LeftBrace, lexeme: "{", start_pos: start, end_pos: self.cursor })); }
-            '}' => { self.cursor += char_len; return Ok(Some(Token { kind: TokenKind::RightBrace, lexeme: "}", start_pos: start, end_pos: self.cursor })); }
-            '(' => { self.cursor += char_len; return Ok(Some(Token { kind: TokenKind::LeftParen, lexeme: "(", start_pos: start, end_pos: self.cursor })); }
-            ')' => { self.cursor += char_len; return Ok(Some(Token { kind: TokenKind::RightParen, lexeme: ")", start_pos: start, end_pos: self.cursor })); }
-            '"' => { return self.tokenize_string_literal(); }
+            '=' => {
+                self.cursor += char_len;
+                return Ok(Some(Token {
+                    kind: TokenKind::Assign,
+                    lexeme: "=",
+                    start_pos: start,
+                    end_pos: self.cursor,
+                }));
+            }
+            ':' => {
+                self.cursor += char_len;
+                return Ok(Some(Token {
+                    kind: TokenKind::Colon,
+                    lexeme: ":",
+                    start_pos: start,
+                    end_pos: self.cursor,
+                }));
+            }
+            ',' => {
+                self.cursor += char_len;
+                return Ok(Some(Token {
+                    kind: TokenKind::Comma,
+                    lexeme: ",",
+                    start_pos: start,
+                    end_pos: self.cursor,
+                }));
+            }
+            '{' => {
+                self.cursor += char_len;
+                return Ok(Some(Token {
+                    kind: TokenKind::LeftBrace,
+                    lexeme: "{",
+                    start_pos: start,
+                    end_pos: self.cursor,
+                }));
+            }
+            '}' => {
+                self.cursor += char_len;
+                return Ok(Some(Token {
+                    kind: TokenKind::RightBrace,
+                    lexeme: "}",
+                    start_pos: start,
+                    end_pos: self.cursor,
+                }));
+            }
+            '(' => {
+                self.cursor += char_len;
+                return Ok(Some(Token {
+                    kind: TokenKind::LeftParen,
+                    lexeme: "(",
+                    start_pos: start,
+                    end_pos: self.cursor,
+                }));
+            }
+            ')' => {
+                self.cursor += char_len;
+                return Ok(Some(Token {
+                    kind: TokenKind::RightParen,
+                    lexeme: ")",
+                    start_pos: start,
+                    end_pos: self.cursor,
+                }));
+            }
+            '"' => {
+                return self.tokenize_string_literal();
+            }
             _ => {}
         }
 
@@ -91,13 +152,18 @@ impl<'a> Tokenizer<'a> {
                 LedgerError::Governance("Numeric slice boundary alignment failure".into())
             })?;
             self.cursor = end;
-            return Ok(Some(Token { kind: TokenKind::NumericLiteral, lexeme, start_pos: start, end_pos: self.cursor }));
+            return Ok(Some(Token {
+                kind: TokenKind::NumericLiteral,
+                lexeme,
+                start_pos: start,
+                end_pos: self.cursor,
+            }));
         }
 
         // 3. Identifiers, Keywords, and Macro Munch Handling
         if first_char == '@' || first_char.is_alphabetic() || first_char == '_' {
             let mut end = start + char_len;
-            
+
             while let Some(c) = self.source.get(end..).and_then(|t| t.chars().next()) {
                 if c.is_alphanumeric() || c == '_' {
                     end += c.len_utf8();
@@ -105,13 +171,13 @@ impl<'a> Tokenizer<'a> {
                     break;
                 }
             }
-            
+
             let lexeme = self.source.get(start..end).ok_or_else(|| {
                 LedgerError::Governance("Lexical sub-slice alignment translation error".into())
             })?;
-            
+
             self.cursor = end;
-            
+
             let kind = match lexeme {
                 "table" => TokenKind::Table,
                 "column" => TokenKind::Column,
@@ -122,11 +188,13 @@ impl<'a> Tokenizer<'a> {
                 _ if lexeme.starts_with('@') => TokenKind::UnknownAnnotation,
                 _ => TokenKind::Identifier,
             };
-            
+
             return Ok(Some(Token { kind, lexeme, start_pos: start, end_pos: self.cursor }));
         }
 
-        Err(LedgerError::Governance(format!("Lexical identification error at memory offset: {}", start)))
+        Err(LedgerError::Governance(format!(
+            "Lexical identification error at memory offset: {start}"
+        )))
     }
 
     /// Hardened string scanner supporting escaped quote marks (\") and consistent spatial spans.
@@ -155,7 +223,9 @@ impl<'a> Tokenizer<'a> {
         }
 
         if !closed {
-            return Err(LedgerError::Governance(format!("Unclosed string literal starting at position: {}", start)));
+            return Err(LedgerError::Governance(format!(
+                "Unclosed string literal starting at position: {start}"
+            )));
         }
 
         self.cursor = end_pos;
@@ -188,6 +258,12 @@ impl<'a> Tokenizer<'a> {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::pedantic
+)]
 mod tests {
     use super::*;
 
@@ -212,10 +288,10 @@ mod tests {
     fn test_numeric_metrics() {
         let mut tokenizer = Tokenizer::new("varchar(255)");
         let t1 = tokenizer.next_token().unwrap().unwrap();
-        let t2 = tokenizer.next_token().unwrap().unwrap(); 
+        let t2 = tokenizer.next_token().unwrap().unwrap();
         let t3 = tokenizer.next_token().unwrap().unwrap();
         let t4 = tokenizer.next_token().unwrap().unwrap();
-        
+
         assert_eq!(t1.kind, TokenKind::Identifier);
         assert_eq!(t1.lexeme, "varchar");
         assert_eq!(t2.kind, TokenKind::LeftParen);
