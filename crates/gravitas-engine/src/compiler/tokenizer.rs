@@ -22,6 +22,7 @@ pub enum TokenKind {
     RightBracket, // ]
     LessThan,     // <
     GreaterThan,  // >
+    Minus,        // -
 
     // Valid Core Annotations
     AllowDataLoss,
@@ -73,32 +74,41 @@ impl<'a> Tokenizer<'a> {
         let char_len = first_char.len_utf8();
 
         macro_rules! yield_symbol {
-            ($kind:expr, $lexeme:expr) => {{
-                self.cursor += char_len;
+            ($self:expr, $start:expr, $len:expr, $kind:expr, $lexeme:expr) => {{
+                $self.cursor += $len;
                 return Ok(Some(Token {
                     kind: $kind,
                     lexeme: $lexeme,
-                    start_pos: start,
-                    end_pos: self.cursor,
+                    start_pos: $start,
+                    end_pos: $self.cursor,
                 }));
             }};
         }
 
-        // 1. Structural Glyph Splicing with yield_symbol! Macro (Drastically reduces verbosity)
+        // 1. Structural Glyph Splicing with Hygienic yield_symbol! Macro
         match first_char {
-            '=' => yield_symbol!(TokenKind::Assign, "="),
-            ':' => yield_symbol!(TokenKind::Colon, ":"),
-            ',' => yield_symbol!(TokenKind::Comma, ","),
-            '{' => yield_symbol!(TokenKind::LeftBrace, "{"),
-            '}' => yield_symbol!(TokenKind::RightBrace, "}"),
-            '(' => yield_symbol!(TokenKind::LeftParen, "("),
-            ')' => yield_symbol!(TokenKind::RightParen, ")"),
-            ';' => yield_symbol!(TokenKind::Semicolon, ";"),
-            '[' => yield_symbol!(TokenKind::LeftBracket, "["),
-            ']' => yield_symbol!(TokenKind::RightBracket, "]"),
-            '<' => yield_symbol!(TokenKind::LessThan, "<"),
-            '>' => yield_symbol!(TokenKind::GreaterThan, ">"),
+            '=' => yield_symbol!(self, start, char_len, TokenKind::Assign, "="),
+            ':' => yield_symbol!(self, start, char_len, TokenKind::Colon, ":"),
+            ',' => yield_symbol!(self, start, char_len, TokenKind::Comma, ","),
+            '{' => yield_symbol!(self, start, char_len, TokenKind::LeftBrace, "{"),
+            '}' => yield_symbol!(self, start, char_len, TokenKind::RightBrace, "}"),
+            '(' => yield_symbol!(self, start, char_len, TokenKind::LeftParen, "("),
+            ')' => yield_symbol!(self, start, char_len, TokenKind::RightParen, ")"),
+            ';' => yield_symbol!(self, start, char_len, TokenKind::Semicolon, ";"),
+            '[' => yield_symbol!(self, start, char_len, TokenKind::LeftBracket, "["),
+            ']' => yield_symbol!(self, start, char_len, TokenKind::RightBracket, "]"),
+            '<' => yield_symbol!(self, start, char_len, TokenKind::LessThan, "<"),
+            '>' => yield_symbol!(self, start, char_len, TokenKind::GreaterThan, ">"),
             '"' => return self.tokenize_string_literal(),
+            '-' => {
+                let is_negative_num = remaining
+                    .get(char_len..)
+                    .and_then(|t| t.chars().next())
+                    .is_some_and(|c| c.is_ascii_digit());
+                if !is_negative_num {
+                    yield_symbol!(self, start, char_len, TokenKind::Minus, "-");
+                }
+            }
             _ => {}
         }
 
@@ -119,7 +129,8 @@ impl<'a> Tokenizer<'a> {
                     end += c.len_utf8();
                 } else if c == '.' && !has_decimal {
                     // Only accept '.' as part of float if followed by a digit
-                    let after_dot = remaining_suffix.get(idx + 1..).and_then(|t| t.chars().next());
+                    let after_dot =
+                        remaining_suffix.get(idx + c.len_utf8()..).and_then(|t| t.chars().next());
                     if after_dot.is_some_and(|next_c| next_c.is_ascii_digit()) {
                         has_decimal = true;
                         end += c.len_utf8();
@@ -197,18 +208,14 @@ impl<'a> Tokenizer<'a> {
 
         let remaining_suffix = self.source.get(end_pos..).unwrap_or("");
         for (_, c) in remaining_suffix.char_indices() {
+            end_pos += c.len_utf8(); // Advance unconditionally
             if escaped {
                 escaped = false;
-                end_pos += c.len_utf8();
             } else if c == '\\' {
                 escaped = true;
-                end_pos += c.len_utf8();
             } else if c == '"' {
                 closed = true;
-                end_pos += c.len_utf8();
                 break;
-            } else {
-                end_pos += c.len_utf8();
             }
         }
 
@@ -229,23 +236,24 @@ impl<'a> Tokenizer<'a> {
     /// Skipping utility supporting multiple comment styles: `//`, `--`, and `/* block comments */`.
     fn skip_whitespace_and_comments(&mut self) {
         while let Some(remaining) = self.source.get(self.cursor..) {
-            if remaining.starts_with("//") || remaining.starts_with("--") {
-                if let Some(line_end) = remaining.find('\n') {
+            let trimmed = remaining.trim_start();
+            let whitespace_len = remaining.len() - trimmed.len();
+            if whitespace_len > 0 {
+                self.cursor += whitespace_len;
+                continue;
+            }
+
+            if trimmed.starts_with("//") || trimmed.starts_with("--") {
+                if let Some(line_end) = trimmed.find('\n') {
                     self.cursor += line_end + 1;
                 } else {
                     self.cursor = self.source.len();
                 }
-            } else if remaining.starts_with("/*") {
-                if let Some(block_end) = remaining.find("*/") {
-                    self.cursor += block_end + 2;
+            } else if let Some(stripped) = trimmed.strip_prefix("/*") {
+                if let Some(block_end) = stripped.find("*/") {
+                    self.cursor += 2 + block_end + 2;
                 } else {
                     self.cursor = self.source.len();
-                }
-            } else if let Some(c) = remaining.chars().next() {
-                if c.is_whitespace() {
-                    self.cursor += c.len_utf8();
-                } else {
-                    break;
                 }
             } else {
                 break;
