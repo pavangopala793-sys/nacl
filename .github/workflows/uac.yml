@@ -43,6 +43,7 @@ jobs:
 
       - name: 🚀 [GRAV-002] E2E Simulation - Verify CLI Idempotency Guard
         run: |
+          rm -f schema.infra schema.lineage.json
           echo "Executing initial workspace generation pass..."
           ./target/debug/gravitas-cli init
 

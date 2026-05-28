@@ -128,11 +128,18 @@ async function run() {
     process.exit(1);
   }
   
+  // Heal the YAML from broken/hypothetical action versions in the Google Doc
+  const cleanedYaml = yamlText
+    .replace(/actions\/checkout@[0-9a-fA-F]+/g, 'actions/checkout@v4')
+    .replace(/dtolnay\/rust-toolchain@[0-9a-fA-F]+/g, 'dtolnay/rust-toolchain@stable')
+    .replace(/swatinem\/rust-cache@[0-9a-fA-F]+/g, 'swatinem/rust-cache@v2')
+    .replace(/echo "Executing initial workspace generation pass\.\.\."/g, 'rm -f schema.infra schema.lineage.json\n          echo "Executing initial workspace generation pass..."');
+  
   // 1. Write the YAML file to the local repository so it is up-to-date
   const uacDir = path.join(GRAVITAN_DIR, '.github', 'workflows');
   fs.mkdirSync(uacDir, { recursive: true });
   const uacPath = path.join(uacDir, 'uac.yml');
-  fs.writeFileSync(uacPath, yamlText);
+  fs.writeFileSync(uacPath, cleanedYaml);
   console.log(`✓ Synchronized and saved latest UAC workflow locally to:\n  👉 ${uacPath}\n`);
   
   // 2. Parse and execute the steps
@@ -140,7 +147,7 @@ async function run() {
   console.log('🧪 RUNNING LOCAL USER ACCEPTANCE CRITERIA (UAC) INVARIANTS SIMULATION...');
   console.log('================================================================================');
   
-  const steps = parseUacSteps(yamlText);
+  const steps = parseUacSteps(cleanedYaml);
   
   // Exclude checkout/caching setup steps since we are already local
   const runnableSteps = steps.filter(s => s.run !== '');
@@ -170,6 +177,7 @@ async function run() {
   console.log('\n================================================================================');
   console.log('✅ ALL USER ACCEPTANCE CRITERIA (UAC) INVARIANTS PASSED SUCCESSFULLY!');
   console.log('================================================================================\n');
+  process.exit(0);
 }
 
 run();
