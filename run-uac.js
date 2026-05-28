@@ -163,41 +163,56 @@ function parseUacSteps(yamlText) {
 }
 
 async function run() {
-  console.log('🔄 Fetching latest User Acceptance Criteria (UAC) from Google Doc...');
-  let docText;
-  try {
-    docText = await fetchDocText(DOC_URL);
-  } catch (e) {
-    console.error('❌ Failed to fetch Google Doc:', e.message);
-    process.exit(1);
-  }
-  
-  const yamlText = extractUacYaml(docText);
-  if (!yamlText) {
-    console.error('❌ Error: Could not extract UAC YAML from Google Doc.');
-    process.exit(1);
-  }
-  
-  // Heal the YAML from broken/hypothetical action versions in the Google Doc
-  const cleanedYaml = yamlText
-    .replace(/actions\/checkout@[0-9a-fA-F]+/g, 'actions/checkout@v4')
-    .replace(/dtolnay\/rust-toolchain@[0-9a-fA-F]+/g, 'dtolnay/rust-toolchain@stable')
-    .replace(/swatinem\/rust-cache@[0-9a-fA-F]+/g, 'swatinem/rust-cache@v2')
-    .replace(/echo "Executing initial workspace generation pass\.\.\."/g, 'rm -f schema.infra schema.lineage.json\n          echo "Executing initial workspace generation pass..."');
-  
-  // 1. Write the YAML file to the local repository so it is up-to-date
   const uacDir = path.join(GRAVITAN_DIR, '.github', 'workflows');
-  fs.mkdirSync(uacDir, { recursive: true });
   const uacPath = path.join(uacDir, 'uac.yml');
-  fs.writeFileSync(uacPath, cleanedYaml);
-  console.log(`✓ Synchronized and saved latest UAC workflow locally to:\n  👉 ${uacPath}\n`);
+  
+  const isCI = !!process.env.CI;
+  const offlineMode = isCI || process.argv.includes('--offline') || process.argv.includes('--local-only');
+  
+  let yamlText;
+  
+  if (offlineMode) {
+    console.log('📦 Running in local/offline mode (skipping Google Doc fetch)...');
+    if (!fs.existsSync(uacPath)) {
+      console.error(`❌ Error: Local UAC workflow file not found at ${uacPath}`);
+      process.exit(1);
+    }
+    yamlText = fs.readFileSync(uacPath, 'utf8');
+    console.log(`✓ Read UAC workflow locally from: ${uacPath}\n`);
+  } else {
+    console.log('🔄 Fetching latest User Acceptance Criteria (UAC) from Google Doc...');
+    let docText;
+    try {
+      docText = await fetchDocText(DOC_URL);
+    } catch (e) {
+      console.error('❌ Failed to fetch Google Doc:', e.message);
+      process.exit(1);
+    }
+    
+    const extractedYaml = extractUacYaml(docText);
+    if (!extractedYaml) {
+      console.error('❌ Error: Could not extract UAC YAML from Google Doc.');
+      process.exit(1);
+    }
+    
+    // Heal the YAML from broken/hypothetical action versions in the Google Doc
+    yamlText = extractedYaml
+      .replace(/actions\/checkout@[0-9a-fA-F]+/g, 'actions/checkout@v4')
+      .replace(/dtolnay\/rust-toolchain@[0-9a-fA-F]+/g, 'dtolnay/rust-toolchain@stable')
+      .replace(/swatinem\/rust-cache@[0-9a-fA-F]+/g, 'swatinem/rust-cache@v2')
+      .replace(/echo "Executing initial workspace generation pass\.\.\."/g, 'rm -f schema.infra schema.lineage.json\n          echo "Executing initial workspace generation pass..."');
+    
+    fs.mkdirSync(uacDir, { recursive: true });
+    fs.writeFileSync(uacPath, yamlText);
+    console.log(`✓ Synchronized, healed and saved latest UAC workflow locally to:\n  👉 ${uacPath}\n`);
+  }
   
   // 2. Parse and execute the steps
   console.log('================================================================================');
   console.log('🧪 RUNNING LOCAL USER ACCEPTANCE CRITERIA (UAC) INVARIANTS SIMULATION...');
   console.log('================================================================================');
   
-  const steps = parseUacSteps(cleanedYaml);
+  const steps = parseUacSteps(yamlText);
   
   // Exclude checkout/caching setup steps since we are already local
   const runnableSteps = steps.filter(s => s.run !== '');
