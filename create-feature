@@ -48,3 +48,121 @@ git pull origin main || { echo "Error: Failed to pull origin main"; exit 1; }
 BRANCH="feature/ticket-$TICKET"
 echo "🚀 Creating and switching to new feature branch $BRANCH..."
 git checkout "$BRANCH" 2>/dev/null || git checkout -b "$BRANCH" || { echo "Error: Failed to switch to branch $BRANCH"; exit 1; }
+
+echo "🔄 Fetching ticket details and generating ticketinfo.txt..."
+node - <<EOF
+const https = require('https');
+const fs = require('fs');
+
+const DOC_URL = 'https://docs.google.com/document/d/1jw6vHEES8Ltorqg571c-MLoi0XYE7vRFdSWfSMWIxwQ/export?format=txt';
+
+function fetchDocText(url) {
+  return new Promise((resolve, reject) => {
+    function get(u) {
+      https.get(u, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          get(res.headers.location);
+        } else if (res.statusCode !== 200) {
+          reject(new Error(\`Server returned status code \${res.statusCode}\`));
+        } else {
+          let data = '';
+          res.on('data', chunk => { data += chunk; });
+          res.on('end', () => resolve(data));
+        }
+      }).on('error', err => reject(err));
+    }
+    get(url);
+  });
+}
+
+function parseTicket(docText, ticketNum) {
+  const paddedNum = String(ticketNum).padStart(3, '0');
+  const ticketId = \`GRAV-\u007bpaddedNum}\`;
+  
+  const lines = docText.split('\n');
+  let title = \`\${ticketId} Ticket\`;
+  let descriptionLines = [];
+  let foundTicket = false;
+  let collectingDesc = false;
+  
+  for (let line of lines) {
+    const cleanLine = line.replace(/^\uFEFF/, '').trim();
+    
+    if (cleanLine.startsWith(\`\${ticketId} ·\`)) {
+      title = cleanLine;
+      foundTicket = true;
+      continue;
+    }
+    
+    if (foundTicket && cleanLine.match(/^GRAV-\d{3}$/)) {
+      break;
+    }
+    
+    if (foundTicket) {
+      if (cleanLine.includes('1. Objective & Problem Statement') || cleanLine.includes('1. Problem Statement')) {
+        collectingDesc = true;
+        continue;
+      }
+      
+      if (collectingDesc) {
+        if (cleanLine.includes('2. Technical') || cleanLine.includes('2. Cryptographic') || cleanLine.match(/^\d\./)) {
+          collectingDesc = false;
+          break;
+        }
+        descriptionLines.push(cleanLine);
+      }
+    }
+  }
+  
+  const description = descriptionLines.join('\n').trim();
+  return { title, description };
+}
+
+async function run() {
+  const ticketNum = parseInt('$TICKET', 10);
+  try {
+    const docText = await fetchDocText(DOC_URL);
+    const info = parseTicket(docText, ticketNum);
+    
+    const content = \`Title: \${info.title}\nDescription: \${info.description}\n\`;
+    fs.writeFileSync('ticketinfo.txt', content);
+    console.log('✅ ticketinfo.txt generated successfully!');
+  } catch (err) {
+    console.error('❌ Failed to fetch and write ticket info:', err.message);
+    process.exit(1);
+  }
+}
+
+run();
+EOF
+
+# Stage and commit ticketinfo.txt
+if [ -f "ticketinfo.txt" ]; then
+  echo "📦 Committing ticketinfo.txt to the branch..."
+  git add ticketinfo.txt
+  git commit -m "chore: add ticketinfo.txt for ticket $TICKET" 2>/dev/null || echo "ticketinfo.txt already up-to-date"
+fi
+
+# Push branch to origin
+echo "🚀 Pushing branch $BRANCH to origin..."
+git push -u origin "$BRANCH"
+
+# Check if gh CLI is authenticated and create PR if so
+if gh auth status &>/dev/null; then
+  echo "🔄 Synchronizing Pull Request with GitHub..."
+  
+  TITLE=$(grep -i "^Title:" ticketinfo.txt | sed 's/^[Tt]itle:[[:space:]]*//')
+  DESC=$(sed -n '/^[Dd]escription:/,$p' ticketinfo.txt | sed 's/^[Dd]escription:[[:space:]]*//')
+  
+  if gh pr view "$BRANCH" &>/dev/null; then
+    echo "📝 Updating existing Pull Request..."
+    gh pr edit "$BRANCH" --title "$TITLE" --body "$DESC"
+  else
+    echo "✨ Creating new Pull Request..."
+    gh pr create --title "$TITLE" --body "$DESC" --assignee "@me"
+  fi
+  echo "✅ Pull Request is up-to-date!"
+else
+  echo "⚠️ Note: GitHub CLI (gh) is not authenticated. Run 'gh auth login' to enable auto PR creation."
+fi
+
