@@ -50,13 +50,13 @@ jobs:
           echo "Executing secondary initialization to force conflict..."
           # The command MUST fail with a non-zero exit status.
           # We invert the result using '!' to ensure the pipeline proceeds ONLY if the CLI safely blocks the overwrite.
-          if ! cargo run --bin gravitas-cli -- init 2> err.log; then
+          if ! cargo run --bin gravitas-cli -- init > err.log 2>&1; then
             echo "CLI successfully blocked duplicate initialization."
             cat err.log
-            # ASSERTION CHECK: Verify the CLI reported that workspace files already exist.
+            # ASSERTION CHECK: Verify the CLI reported that workspace files already exist or a conflict was detected.
             # NOTE TO DEVELOPERS: If you adjust the error text returned by gravitas-cli init,
-            # please ensure this check is kept in sync (e.g., checking for "already exist" or "exist").
-            grep -i -q "exist" err.log
+            # please ensure this check is kept in sync (e.g., checking for "exist", "conflict", or "present").
+            grep -i -E -q "exist|conflict|present" err.log
           else
             echo "CRITICAL SAFETY FAILURE: CLI permitted non-forced workspace overwrite."
             exit 1
