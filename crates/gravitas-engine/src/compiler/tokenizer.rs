@@ -10,13 +10,18 @@ pub enum TokenKind {
     Type,
 
     // Symbols
-    Assign,     // =
-    Colon,      // :
-    Comma,      // ,
-    LeftBrace,  // {
-    RightBrace, // }
-    LeftParen,  // (
-    RightParen, // )
+    Assign,       // =
+    Colon,        // :
+    Comma,        // ,
+    LeftBrace,    // {
+    RightBrace,   // }
+    LeftParen,    // (
+    RightParen,   // )
+    Semicolon,    // ;
+    LeftBracket,  // [
+    RightBracket, // ]
+    LessThan,     // <
+    GreaterThan,  // >
 
     // Valid Core Annotations
     AllowDataLoss,
@@ -67,87 +72,65 @@ impl<'a> Tokenizer<'a> {
 
         let char_len = first_char.len_utf8();
 
-        // 1. Structural Glyph Splicing
+        macro_rules! yield_symbol {
+            ($kind:expr, $lexeme:expr) => {{
+                self.cursor += char_len;
+                return Ok(Some(Token {
+                    kind: $kind,
+                    lexeme: $lexeme,
+                    start_pos: start,
+                    end_pos: self.cursor,
+                }));
+            }};
+        }
+
+        // 1. Structural Glyph Splicing with yield_symbol! Macro (Drastically reduces verbosity)
         match first_char {
-            '=' => {
-                self.cursor += char_len;
-                return Ok(Some(Token {
-                    kind: TokenKind::Assign,
-                    lexeme: "=",
-                    start_pos: start,
-                    end_pos: self.cursor,
-                }));
-            }
-            ':' => {
-                self.cursor += char_len;
-                return Ok(Some(Token {
-                    kind: TokenKind::Colon,
-                    lexeme: ":",
-                    start_pos: start,
-                    end_pos: self.cursor,
-                }));
-            }
-            ',' => {
-                self.cursor += char_len;
-                return Ok(Some(Token {
-                    kind: TokenKind::Comma,
-                    lexeme: ",",
-                    start_pos: start,
-                    end_pos: self.cursor,
-                }));
-            }
-            '{' => {
-                self.cursor += char_len;
-                return Ok(Some(Token {
-                    kind: TokenKind::LeftBrace,
-                    lexeme: "{",
-                    start_pos: start,
-                    end_pos: self.cursor,
-                }));
-            }
-            '}' => {
-                self.cursor += char_len;
-                return Ok(Some(Token {
-                    kind: TokenKind::RightBrace,
-                    lexeme: "}",
-                    start_pos: start,
-                    end_pos: self.cursor,
-                }));
-            }
-            '(' => {
-                self.cursor += char_len;
-                return Ok(Some(Token {
-                    kind: TokenKind::LeftParen,
-                    lexeme: "(",
-                    start_pos: start,
-                    end_pos: self.cursor,
-                }));
-            }
-            ')' => {
-                self.cursor += char_len;
-                return Ok(Some(Token {
-                    kind: TokenKind::RightParen,
-                    lexeme: ")",
-                    start_pos: start,
-                    end_pos: self.cursor,
-                }));
-            }
-            '"' => {
-                return self.tokenize_string_literal();
-            }
+            '=' => yield_symbol!(TokenKind::Assign, "="),
+            ':' => yield_symbol!(TokenKind::Colon, ":"),
+            ',' => yield_symbol!(TokenKind::Comma, ","),
+            '{' => yield_symbol!(TokenKind::LeftBrace, "{"),
+            '}' => yield_symbol!(TokenKind::RightBrace, "}"),
+            '(' => yield_symbol!(TokenKind::LeftParen, "("),
+            ')' => yield_symbol!(TokenKind::RightParen, ")"),
+            ';' => yield_symbol!(TokenKind::Semicolon, ";"),
+            '[' => yield_symbol!(TokenKind::LeftBracket, "["),
+            ']' => yield_symbol!(TokenKind::RightBracket, "]"),
+            '<' => yield_symbol!(TokenKind::LessThan, "<"),
+            '>' => yield_symbol!(TokenKind::GreaterThan, ">"),
+            '"' => return self.tokenize_string_literal(),
             _ => {}
         }
 
-        // 2. Numeric Literal Scanning (Unblocks precision parameters like varchar(255))
-        if first_char.is_ascii_digit() {
+        // 2. Numeric Literal Scanning (Supports decimals and negative numbers with suffix iteration optimization)
+        let is_negative_num = first_char == '-'
+            && remaining
+                .get(char_len..)
+                .and_then(|t| t.chars().next())
+                .is_some_and(|c| c.is_ascii_digit());
+
+        if first_char.is_ascii_digit() || is_negative_num {
             let mut end = start + char_len;
-            while let Some(c) = self.source.get(end..).and_then(|t| t.chars().next()) {
+            let mut has_decimal = false;
+            let remaining_suffix = self.source.get(end..).unwrap_or("");
+
+            for (idx, c) in remaining_suffix.char_indices() {
                 if c.is_ascii_digit() {
                     end += c.len_utf8();
+                } else if c == '.' && !has_decimal {
+                    // Only accept '.' as part of float if followed by a digit
+                    let after_dot = remaining_suffix.get(idx + 1..).and_then(|t| t.chars().next());
+                    if after_dot.is_some_and(|next_c| next_c.is_ascii_digit()) {
+                        has_decimal = true;
+                        end += c.len_utf8();
+                    } else {
+                        break;
+                    }
                 } else {
                     break;
                 }
             }
+
             let lexeme = self.source.get(start..end).ok_or_else(|| {
                 LedgerError::Governance("Numeric slice boundary alignment failure".into())
             })?;
@@ -160,11 +143,12 @@ impl<'a> Tokenizer<'a> {
             }));
         }
 
-        // 3. Identifiers, Keywords, and Macro Munch Handling
+        // 3. Identifiers, Keywords, and Macro Munch Handling (Optimized suffix iteration)
         if first_char == '@' || first_char.is_alphabetic() || first_char == '_' {
             let mut end = start + char_len;
+            let remaining_suffix = self.source.get(end..).unwrap_or("");
 
-            while let Some(c) = self.source.get(end..).and_then(|t| t.chars().next()) {
+            for (_, c) in remaining_suffix.char_indices() {
                 if c.is_alphanumeric() || c == '_' {
                     end += c.len_utf8();
                 } else {
@@ -198,6 +182,11 @@ impl<'a> Tokenizer<'a> {
     }
 
     /// Hardened string scanner supporting escaped quote marks (\") and consistent spatial spans.
+    ///
+    /// # Design Note (Zero-Copy)
+    /// Escaped quote marks inside string literals (e.g., `\"`) are captured literally inside the
+    /// zero-copy `lexeme` slice. The underlying allocation is never modified, meaning downstream
+    /// parsers or AST code are responsible for unescaping the string slice.
     fn tokenize_string_literal(&mut self) -> Result<Option<Token<'a>>, LedgerError> {
         let start = self.cursor;
         self.cursor += 1; // Step past opening double quote
@@ -206,7 +195,8 @@ impl<'a> Tokenizer<'a> {
         let mut closed = false;
         let mut end_pos = self.cursor;
 
-        while let Some(c) = self.source.get(end_pos..).and_then(|t| t.chars().next()) {
+        let remaining_suffix = self.source.get(end_pos..).unwrap_or("");
+        for (_, c) in remaining_suffix.char_indices() {
             if escaped {
                 escaped = false;
                 end_pos += c.len_utf8();
@@ -215,7 +205,7 @@ impl<'a> Tokenizer<'a> {
                 end_pos += c.len_utf8();
             } else if c == '"' {
                 closed = true;
-                end_pos += c.len_utf8(); // Capture trailing quote inside token range
+                end_pos += c.len_utf8();
                 break;
             } else {
                 end_pos += c.len_utf8();
@@ -236,11 +226,18 @@ impl<'a> Tokenizer<'a> {
         Ok(Some(Token { kind: TokenKind::StringLiteral, lexeme, start_pos: start, end_pos }))
     }
 
+    /// Skipping utility supporting multiple comment styles: `//`, `--`, and `/* block comments */`.
     fn skip_whitespace_and_comments(&mut self) {
         while let Some(remaining) = self.source.get(self.cursor..) {
-            if remaining.starts_with("//") {
+            if remaining.starts_with("//") || remaining.starts_with("--") {
                 if let Some(line_end) = remaining.find('\n') {
                     self.cursor += line_end + 1;
+                } else {
+                    self.cursor = self.source.len();
+                }
+            } else if remaining.starts_with("/*") {
+                if let Some(block_end) = remaining.find("*/") {
+                    self.cursor += block_end + 2;
                 } else {
                     self.cursor = self.source.len();
                 }
@@ -270,7 +267,7 @@ mod tests {
     #[test]
     fn test_all_symbols_and_keywords() {
         let source =
-            "=: ,{}() table column index type @allow_data_loss @break_glass_emergency_bypass";
+            "=: ,{}() ; [] <> table column index type @allow_data_loss @break_glass_emergency_bypass";
         let mut tokenizer = Tokenizer::new(source);
 
         let expected_kinds = vec![
@@ -281,6 +278,11 @@ mod tests {
             TokenKind::RightBrace,
             TokenKind::LeftParen,
             TokenKind::RightParen,
+            TokenKind::Semicolon,
+            TokenKind::LeftBracket,
+            TokenKind::RightBracket,
+            TokenKind::LessThan,
+            TokenKind::GreaterThan,
             TokenKind::Table,
             TokenKind::Column,
             TokenKind::Index,
@@ -385,5 +387,46 @@ mod tests {
         let token = tokenizer.next_token().unwrap().unwrap();
         assert_eq!(token.kind, TokenKind::UnknownAnnotation);
         assert_eq!(token.lexeme, "@unsupported_annotation");
+    }
+
+    #[test]
+    fn test_decimals_and_negatives() {
+        let source = "-1.5 42 -0.99 3.0";
+        let mut tokenizer = Tokenizer::new(source);
+
+        let t1 = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(t1.kind, TokenKind::NumericLiteral);
+        assert_eq!(t1.lexeme, "-1.5");
+
+        let t2 = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(t2.kind, TokenKind::NumericLiteral);
+        assert_eq!(t2.lexeme, "42");
+
+        let t3 = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(t3.kind, TokenKind::NumericLiteral);
+        assert_eq!(t3.lexeme, "-0.99");
+
+        let t4 = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(t4.kind, TokenKind::NumericLiteral);
+        assert_eq!(t4.lexeme, "3.0");
+
+        assert!(tokenizer.next_token().unwrap().is_none());
+    }
+
+    #[test]
+    fn test_multiple_comment_styles() {
+        let source = "table -- sql style comment\ncolumn /* block style comment */ type";
+        let mut tokenizer = Tokenizer::new(source);
+
+        let t1 = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(t1.kind, TokenKind::Table);
+
+        let t2 = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(t2.kind, TokenKind::Column);
+
+        let t3 = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(t3.kind, TokenKind::Type);
+
+        assert!(tokenizer.next_token().unwrap().is_none());
     }
 }
