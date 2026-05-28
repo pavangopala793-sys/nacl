@@ -77,6 +77,9 @@ pub struct EmergencyBypassMetadata {
 }
 pub mod error;
 pub mod governance;
+pub mod compiler {
+    pub mod tokenizer;
+}
 
 pub use error::{GovernanceError, LedgerError};
 pub use governance::GravitasGovernanceGate;
