@@ -1,2 +1,4 @@
-Title: GRAV-{paddedNum} Ticket
-Description: 
+Title: GRAV-006 · Zero-Copy Tokenizer
+Description: To meet our strategic performance requirement of processing complex database schema migrations with a compilation latency of t_compile < 50ms, the engine front-end must completely bypass heap allocations during parsing loops. Allocating owned String instances for every encountered identifier, keyword, or literal token causes unacceptable garbage pressure and heap fragmentation in highly multi-tenant GitOps environments.
+
+The objective of this ticket is to implement a robust, line-bounded, linear-stream Tokenizer inside gravitas-engine. This module will process unvetted .infra DDL definitions as an immutable byte slice reference and emit a continuous sequence of tokens bound directly to the original source allocation lifecycle via explicit lifetimes ('a), achieving zero heap duplications.
