@@ -57,30 +57,27 @@ impl BreakGlassScheduler {
 )]
 mod tests {
     use super::*;
-    use crate::{Epoch, GovernanceConfig, EmergencyBypassMetadata};
+    use crate::{EmergencyBypassMetadata, Epoch, GovernanceConfig};
     use std::collections::BTreeMap;
 
     #[test]
     fn test_extract_bypass_tag_isolated() {
         // Scenario 1: standard extraction
         assert_eq!(
-            BreakGlassScheduler::extract_bypass_tag("@break_glass_emergency_bypass = \"OUTAGE-101\""),
+            BreakGlassScheduler::extract_bypass_tag(
+                "@break_glass_emergency_bypass = \"OUTAGE-101\""
+            ),
             Some("OUTAGE-101".to_string())
         );
 
         // Scenario 2: multiline extraction
-        let source = "some comment\n@break_glass_emergency_bypass = \"OUTAGE-102\"\ntable \"users\" {}";
-        assert_eq!(
-            BreakGlassScheduler::extract_bypass_tag(source),
-            Some("OUTAGE-102".to_string())
-        );
+        let source =
+            "some comment\n@break_glass_emergency_bypass = \"OUTAGE-102\"\ntable \"users\" {}";
+        assert_eq!(BreakGlassScheduler::extract_bypass_tag(source), Some("OUTAGE-102".to_string()));
 
         // Scenario 3: line-bounded isolation invariant
         let source_malformed = "@break_glass_emergency_bypass\ntable_name = \"users\"";
-        assert_eq!(
-            BreakGlassScheduler::extract_bypass_tag(source_malformed),
-            None
-        );
+        assert_eq!(BreakGlassScheduler::extract_bypass_tag(source_malformed), None);
     }
 
     #[test]
@@ -91,23 +88,21 @@ mod tests {
                 min_signatures_required: 1,
                 trusted_admin_public_keys: vec!["key".to_string()],
             },
-            epochs: vec![
-                Epoch {
-                    id: 0,
+            epochs: vec![Epoch {
+                id: 0,
+                timestamp: 100,
+                parent_hash: "genesis".to_string(),
+                schema_hash: "hash".to_string(),
+                author_metadata: "orchestrator".to_string(),
+                rename_mappings: vec![],
+                passthrough_entities: BTreeMap::new(),
+                emergency_bypass: Some(EmergencyBypassMetadata {
+                    outage_ticket_id: "OUTAGE-101".to_string(),
                     timestamp: 100,
-                    parent_hash: "genesis".to_string(),
-                    schema_hash: "hash".to_string(),
-                    author_metadata: "orchestrator".to_string(),
-                    rename_mappings: vec![],
-                    passthrough_entities: BTreeMap::new(),
-                    emergency_bypass: Some(EmergencyBypassMetadata {
-                        outage_ticket_id: "OUTAGE-101".to_string(),
-                        timestamp: 100,
-                        review_deadline: 200, // expired deadline
-                        is_resolved: false,
-                    }),
-                }
-            ]
+                    review_deadline: 200, // expired deadline
+                    is_resolved: false,
+                }),
+            }],
         };
 
         // 1. Should fail because deadline (200) has expired relative to current system time
@@ -128,7 +123,8 @@ mod tests {
         let far_future = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
-            .as_secs() as i64 + 100_000;
+            .as_secs() as i64
+            + 100_000;
 
         if let Some(epoch) = ledger.epochs.get_mut(0) {
             if let Some(ref mut bypass) = epoch.emergency_bypass {

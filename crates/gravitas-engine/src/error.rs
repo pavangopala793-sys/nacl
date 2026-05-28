@@ -76,10 +76,7 @@ impl std::fmt::Display for LedgerError {
                 write!(f, "Emergency Bypass Triggered: Outage Ticket {ticket_id}")
             }
             LedgerError::RollbackExpired { ticket_id, expired_at } => {
-                write!(
-                    f,
-                    "Rollback Expired: Outage Ticket {ticket_id} has expired at {expired_at}"
-                )
+                write!(f, "Rollback Expired: Outage Ticket {ticket_id} has expired at {expired_at}")
             }
         }
     }
