@@ -75,59 +75,27 @@ impl<'a> Tokenizer<'a> {
         let char_len = first_char.len_utf8();
 
         macro_rules! yield_symbol {
-            ($self:expr, $start:expr, $len:expr, $kind:expr, $lexeme:expr) => {{
+            ($self:expr, $start:expr, $len:expr, $kind:expr) => {{
                 $self.cursor += $len;
                 return Ok(Some(Token {
                     kind: $kind,
-                    lexeme: $lexeme,
+                    lexeme: $self.source.get($start..$self.cursor).unwrap_or(""),
                     start_pos: $start,
                     end_pos: $self.cursor,
                 }));
             }};
         }
 
-        // 1. Structural Glyph Splicing with Hygienic yield_symbol! Macro
-        match first_char {
-            '=' => yield_symbol!(self, start, char_len, TokenKind::Assign, "="),
-            ':' => yield_symbol!(self, start, char_len, TokenKind::Colon, ":"),
-            ',' => yield_symbol!(self, start, char_len, TokenKind::Comma, ","),
-            '{' => yield_symbol!(self, start, char_len, TokenKind::LeftBrace, "{"),
-            '}' => yield_symbol!(self, start, char_len, TokenKind::RightBrace, "}"),
-            '(' => yield_symbol!(self, start, char_len, TokenKind::LeftParen, "("),
-            ')' => yield_symbol!(self, start, char_len, TokenKind::RightParen, ")"),
-            ';' => yield_symbol!(self, start, char_len, TokenKind::Semicolon, ";"),
-            '[' => yield_symbol!(self, start, char_len, TokenKind::LeftBracket, "["),
-            ']' => yield_symbol!(self, start, char_len, TokenKind::RightBracket, "]"),
-            '<' => yield_symbol!(self, start, char_len, TokenKind::LessThan, "<"),
-            '>' => yield_symbol!(self, start, char_len, TokenKind::GreaterThan, ">"),
-            '"' => return self.tokenize_string_literal(),
-            '-' => {
-                let is_negative_num = remaining
-                    .get(char_len..)
-                    .and_then(|t| t.chars().next())
-                    .is_some_and(|c| c.is_ascii_digit() || c == '.');
-                if !is_negative_num {
-                    yield_symbol!(self, start, char_len, TokenKind::Minus, "-");
-                }
-            }
-            '.' => {
-                let is_float = remaining
-                    .get(char_len..)
-                    .and_then(|t| t.chars().next())
-                    .is_some_and(|c| c.is_ascii_digit());
-                if !is_float {
-                    yield_symbol!(self, start, char_len, TokenKind::Dot, ".");
-                }
-            }
-            _ => {}
-        }
-
-        // 2. Numeric Literal Scanning (Supports decimals and negative numbers with suffix iteration optimization)
+        // Pre-compute numeric lookaheads to avoid duplication
         let is_negative_num = first_char == '-'
-            && remaining
-                .get(char_len..)
-                .and_then(|t| t.chars().next())
-                .is_some_and(|c| c.is_ascii_digit() || c == '.');
+            && remaining.get(char_len..).is_some_and(|t| {
+                let mut chars = t.chars();
+                match chars.next() {
+                    Some(c) if c.is_ascii_digit() => true,
+                    Some('.') => chars.next().is_some_and(|c| c.is_ascii_digit()),
+                    _ => false,
+                }
+            });
 
         let is_starting_dot_float = first_char == '.'
             && remaining
@@ -135,6 +103,35 @@ impl<'a> Tokenizer<'a> {
                 .and_then(|t| t.chars().next())
                 .is_some_and(|c| c.is_ascii_digit());
 
+        // 1. Structural Glyph Splicing with Hygienic yield_symbol! Macro
+        match first_char {
+            '=' => yield_symbol!(self, start, char_len, TokenKind::Assign),
+            ':' => yield_symbol!(self, start, char_len, TokenKind::Colon),
+            ',' => yield_symbol!(self, start, char_len, TokenKind::Comma),
+            '{' => yield_symbol!(self, start, char_len, TokenKind::LeftBrace),
+            '}' => yield_symbol!(self, start, char_len, TokenKind::RightBrace),
+            '(' => yield_symbol!(self, start, char_len, TokenKind::LeftParen),
+            ')' => yield_symbol!(self, start, char_len, TokenKind::RightParen),
+            ';' => yield_symbol!(self, start, char_len, TokenKind::Semicolon),
+            '[' => yield_symbol!(self, start, char_len, TokenKind::LeftBracket),
+            ']' => yield_symbol!(self, start, char_len, TokenKind::RightBracket),
+            '<' => yield_symbol!(self, start, char_len, TokenKind::LessThan),
+            '>' => yield_symbol!(self, start, char_len, TokenKind::GreaterThan),
+            '"' => return self.tokenize_string_literal(),
+            '-' => {
+                if !is_negative_num {
+                    yield_symbol!(self, start, char_len, TokenKind::Minus);
+                }
+            }
+            '.' => {
+                if !is_starting_dot_float {
+                    yield_symbol!(self, start, char_len, TokenKind::Dot);
+                }
+            }
+            _ => {}
+        }
+
+        // 2. Numeric Literal Scanning (Supports decimals and negative numbers with suffix iteration optimization)
         if first_char.is_ascii_digit() || is_negative_num || is_starting_dot_float {
             let mut end = start + char_len;
             let mut has_decimal = first_char == '.';
@@ -171,12 +168,12 @@ impl<'a> Tokenizer<'a> {
         }
 
         // 3. Identifiers, Keywords, and Macro Munch Handling (Optimized suffix iteration)
-        if first_char == '@' || first_char.is_alphabetic() || first_char == '_' {
+        if first_char == '@' || first_char.is_ascii_alphabetic() || first_char == '_' {
             let mut end = start + char_len;
             let remaining_suffix = self.source.get(end..).unwrap_or("");
 
             for (_, c) in remaining_suffix.char_indices() {
-                if c.is_alphanumeric() || c == '_' {
+                if c.is_ascii_alphanumeric() || c == '_' {
                     end += c.len_utf8();
                 } else {
                     break;
@@ -259,7 +256,7 @@ impl<'a> Tokenizer<'a> {
     /// Skipping utility supporting multiple comment styles: `//`, `--`, and `/* block comments */`.
     fn skip_whitespace_and_comments(&mut self) -> Result<(), LedgerError> {
         while let Some(remaining) = self.source.get(self.cursor..) {
-            let trimmed = remaining.trim_start();
+            let trimmed = remaining.trim_ascii_start();
             let whitespace_len = remaining.len() - trimmed.len();
             if whitespace_len > 0 {
                 self.cursor += whitespace_len;
