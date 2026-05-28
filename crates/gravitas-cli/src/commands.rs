@@ -55,6 +55,7 @@ pub async fn run_bootstrap_cmd(
             Err(_) => return Err("Error: Database DSN not provided. Set DATABASE_URL in environment or pass via --dsn argument.".to_string()),
         }
     };
+     
 
     // 3. Resolve schema name
     let schema_name = schema_arg.unwrap_or_else(|| "public".to_string());

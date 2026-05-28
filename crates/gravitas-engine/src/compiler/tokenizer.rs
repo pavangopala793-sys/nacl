@@ -118,15 +118,11 @@ impl<'a> Tokenizer<'a> {
             '<' => yield_symbol!(self, start, char_len, TokenKind::LessThan),
             '>' => yield_symbol!(self, start, char_len, TokenKind::GreaterThan),
             '"' => return self.tokenize_string_literal(),
-            '-' => {
-                if !is_negative_num {
-                    yield_symbol!(self, start, char_len, TokenKind::Minus);
-                }
+            '-' if !is_negative_num => {
+                yield_symbol!(self, start, char_len, TokenKind::Minus);
             }
-            '.' => {
-                if !is_starting_dot_float {
-                    yield_symbol!(self, start, char_len, TokenKind::Dot);
-                }
+            '.' if !is_starting_dot_float => {
+                yield_symbol!(self, start, char_len, TokenKind::Dot);
             }
             _ => {}
         }
@@ -256,7 +252,7 @@ impl<'a> Tokenizer<'a> {
     /// Skipping utility supporting multiple comment styles: `//`, `--`, and `/* block comments */`.
     fn skip_whitespace_and_comments(&mut self) -> Result<(), LedgerError> {
         while let Some(remaining) = self.source.get(self.cursor..) {
-            let trimmed = remaining.trim_ascii_start();
+            let trimmed = remaining.trim_start();
             let whitespace_len = remaining.len() - trimmed.len();
             if whitespace_len > 0 {
                 self.cursor += whitespace_len;
