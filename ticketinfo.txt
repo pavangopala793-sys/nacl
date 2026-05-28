@@ -1,0 +1,3 @@
+Title: GRAV-005 · Break-Glass Rollback Scheduler (Hardened)
+Description: To resolve structural coupling, the break-glass lifecycle mechanics are isolated to a dedicated component. Leaving temporal calculations and unbounded configuration slice-scanning inside shared blocks violates safety boundaries.
+This ticket implements crates/gravitas-engine/src/scheduler.rs. This module acts as the control loop managing the emergency operational space. When an un-quorumed destructive commit containing an emergency annotation bypasses the standard gate, this scheduler handles temporal decay calculations, injects 24-hour expiring state frames, and strictly stops downstream compilation passes if an un-reconciled window expires.
