@@ -77,6 +77,12 @@ pub struct EmergencyBypassMetadata {
 }
 pub mod error;
 pub mod governance;
+pub mod scheduler;
+
+pub fn validate_engine_state(ledger: &LineageLedger) -> Result<(), LedgerError> {
+    scheduler::BreakGlassScheduler::verify_temporal_bounds(ledger)?;
+    Ok(())
+}
 
 pub use error::{GovernanceError, LedgerError};
 pub use governance::GravitasGovernanceGate;
