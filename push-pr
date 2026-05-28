@@ -24,12 +24,29 @@ BRANCH=$(git branch --show-current)
 echo "🌿 Current Branch: $BRANCH"
 
 # 4. Stage and commit changes if there are any
-if ! git diff --quiet || ! git diff --cached --quiet; then
-  echo "📦 Staging and committing changes..."
-  git add .
-  git commit -m "feat: implement requirements for ticket"
+if [ -n "$(git status --porcelain)" ]; then
+  # Check if there are unstaged changes but no staged changes
+  if git diff --cached --quiet; then
+    echo "⚠️ Warning: No staged changes found, but you have modified/untracked files."
+    read -p "👉 Do you want to stage all changes in the directory? (y/n): " STAGE_ALL
+    if [[ "$STAGE_ALL" =~ ^[Yy]$ ]]; then
+      git add .
+    else
+      echo "❌ Aborting. Please stage your changes manually using 'git add' before running push-pr."
+      exit 1
+    fi
+  fi
+  
+  # Prompt for a custom commit message
+  read -p "📝 Enter commit message: " MSG
+  if [ -z "$MSG" ]; then
+    MSG="feat: implement requirements for ticket"
+  fi
+  
+  echo "📦 Committing changes..."
+  git commit -m "$MSG"
 else
-  echo "✅ No uncommitted changes."
+  echo "✅ No modified or uncommitted changes."
 fi
 
 # 5. Push changes to origin

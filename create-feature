@@ -41,6 +41,13 @@ fi
 echo "✅ Enterprise Quality Gate Passed! Codebase is compiling, warning-free, and healthy."
 echo "================================================================================"
 
+echo "🛡️  Checking for a clean working tree to prevent overwriting local state..."
+if [ -n "$(git status --porcelain)" ]; then
+  echo "❌ Error: You have uncommitted changes or untracked files in your working directory!"
+  echo "Please commit, stash, or discard your changes before running create-feature."
+  exit 1
+fi
+
 echo "🔄 Checking out main and pulling latest changes..."
 git checkout main || { echo "Error: Failed to checkout main"; exit 1; }
 git pull origin main || { echo "Error: Failed to pull origin main"; exit 1; }
