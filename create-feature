@@ -1,4 +1,5 @@
 #!/bin/bash
+set -euo pipefail
 TICKET=$1
 if [ -z "$TICKET" ]; then
   # Try to extract from the command name itself if called via a symlink
@@ -57,6 +58,7 @@ echo "🚀 Creating and switching to new feature branch $BRANCH..."
 git checkout "$BRANCH" 2>/dev/null || git checkout -b "$BRANCH" || { echo "Error: Failed to switch to branch $BRANCH"; exit 1; }
 
 echo "🔄 Fetching ticket details and generating ticketinfo.txt..."
+export TICKET_NUM="$TICKET"
 node - <<EOF
 const https = require('https');
 const fs = require('fs');
@@ -126,7 +128,7 @@ function parseTicket(docText, ticketNum) {
 }
 
 async function run() {
-  const ticketNum = parseInt('$TICKET', 10);
+  const ticketNum = parseInt(process.env.TICKET_NUM, 10);
   try {
     const docText = await fetchDocText(DOC_URL);
     const info = parseTicket(docText, ticketNum);

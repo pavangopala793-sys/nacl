@@ -1,6 +1,8 @@
 #!/bin/bash
 # push-pr: Script to commit, push, and automatically create/update the GitHub PR using ticketinfo.txt
 
+set -euo pipefail
+
 GRAVITAN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$GRAVITAN_DIR" || exit 1
 
@@ -28,9 +30,9 @@ if [ -n "$(git status --porcelain)" ]; then
   # Check if there are unstaged changes but no staged changes
   if git diff --cached --quiet; then
     echo "⚠️ Warning: No staged changes found, but you have modified/untracked files."
-    read -p "👉 Do you want to stage all changes in the directory? (y/n): " STAGE_ALL
-    if [[ "$STAGE_ALL" =~ ^[Yy]$ ]]; then
-      git add .
+    read -p "👉 Do you want to stage all modified tracked files? (y/n): " STAGE_TRACKED
+    if [[ "$STAGE_TRACKED" =~ ^[Yy]$ ]]; then
+      git add -u
     else
       echo "❌ Aborting. Please stage your changes manually using 'git add' before running push-pr."
       exit 1
