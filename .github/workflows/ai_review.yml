@@ -15,6 +15,7 @@ jobs:
     permissions:
       contents: 'read'
       id-token: 'write' # Required for Workload Identity Federation
+      pull-requests: 'write' # Required to post comments on PRs
 
     steps:
       - name: Checkout Code
@@ -231,7 +232,17 @@ jobs:
               
               print("\n=== GEMINI 3.1 PRO PREVIEW ARCHITECTURAL REVIEW ===")
               print(response.text)
+              
+              with open("review.md", "w") as f:
+                  f.write(response.text)
 
           if __name__ == "__main__":
               main()
           EOF
+
+      - name: Comment on PR
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr comment ${{ github.event.pull_request.number }} --body-file review.md
