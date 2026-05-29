@@ -36,26 +36,29 @@ jobs:
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install google-cloud-aiplatform anthropic[vertex]
+          pip install google-genai
 
       - name: Run Gemini 3.1 Pro Task
         env:
           GOOGLE_CLOUD_PROJECT: 'gen-lang-client-0066887146'
-          GOOGLE_CLOUD_LOCATION: 'us-central1'
+          GOOGLE_CLOUD_LOCATION: 'global' # Corrected to match global endpoint architecture
         run: |
           python -c '
           import os
-          import vertexai
-          from vertexai.generative_models import GenerativeModel
+          from google import genai
+          from google.genai import types
 
-          LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1")
+          LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "global")
           PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT")
 
           def main():
-              vertexai.init(project=PROJECT_ID, location=LOCATION)
-              model = GenerativeModel("gemini-3.1-pro-preview")
+              # Correctly route client utilizing the unified SDK explicitly mapped to Vertex AI endpoints
+              client = genai.Client(
+                  vertexai=True,
+                  project=PROJECT_ID,
+                  location=LOCATION
+              )
 
-              # Note: In production, fetch the actual git diff code here
               code_to_review = """
               def process_transaction(user_id, amount):
                   user = get_user(user_id)
@@ -94,11 +97,18 @@ jobs:
                   f"TARGET_COMPILATION_DATA:\n\n{code_to_review}"
               )
 
-              print("Sending code tracking segments to Gemini 3.1 Pro for logical audit...")
+              print("Sending code tracking segments to Gemini 3.1 Pro Preview for logical audit...")
 
-              response = model.generate_content(contents)
+              response = client.models.generate_content(
+                  model="gemini-3.1-pro-preview",
+                  contents=contents,
+                  config=types.GenerateContentConfig(
+                      temperature=0.2, # Maintains deterministic mathematical evaluation
+                      max_output_tokens=4096
+                  )
+              )
               
-              print("\n=== GEMINI 3.1 PRO ARCHITECTURAL REVIEW ===")
+              print("\n=== GEMINI 3.1 PRO PREVIEW ARCHITECTURAL REVIEW ===")
               print(response.text)
 
           if __name__ == "__main__":
