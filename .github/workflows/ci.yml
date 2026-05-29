@@ -4,7 +4,6 @@ on:
   push:
     branches: [ main, staging ]
   pull_request:
-    branches: [ main ]
 
 # Global security baseline: Deny write permissions by default
 permissions:

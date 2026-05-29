@@ -29,14 +29,52 @@ jobs:
         with:
           components: clippy, rustfmt
           
+      - name: Fetch Pre-Compiled Tooling
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-audit,cargo-llvm-cov
+
       - name: Run CI/CD Diagnostics
         run: |
-          echo "=== CARGO FMT CHECK ===" > diagnostics.log
-          cargo fmt --check 2>> diagnostics.log >> diagnostics.log || true
-          echo -e "\n=== CARGO CLIPPY ===" >> diagnostics.log
-          cargo clippy --workspace --all-targets -- -D warnings 2>> diagnostics.log >> diagnostics.log || true
-          echo -e "\n=== CARGO TEST ===" >> diagnostics.log
-          cargo test --workspace 2>> diagnostics.log >> diagnostics.log || true
+          echo "Gathering diagnostics for AI Review..."
+          > diagnostics.log
+          
+          run_and_log() {
+            local label=$1
+            shift
+            echo -e "\n=== $label ===" >> diagnostics.log
+            if ! "$@" > tmp.log 2>&1; then
+               echo "FAILED. Tail of logs:" >> diagnostics.log
+               tail -n 100 tmp.log >> diagnostics.log
+            else
+               echo "SUCCESS" >> diagnostics.log
+            fi
+          }
+
+          run_and_log "CARGO FMT" cargo fmt --check
+          run_and_log "CARGO CLIPPY" cargo clippy --workspace --all-targets --all-features -- -D warnings
+          run_and_log "CARGO TEST" cargo test --workspace -q
+          
+          echo -e "\n=== UAC E2E SIMULATION ===" >> diagnostics.log
+          rm -f schema.infra schema.lineage.json
+          cargo run --bin gravitas-cli -- init >/dev/null 2>&1 || true
+          if ! cargo run --bin gravitas-cli -- init > tmp.log 2>&1; then
+             if ! grep -i -E -q "exist|conflict|present" tmp.log; then
+                echo "ERROR: CLI safely blocked it but with wrong error message. Output:" >> diagnostics.log
+                cat tmp.log >> diagnostics.log
+             else
+                echo "SUCCESS" >> diagnostics.log
+             fi
+          else
+             echo "CRITICAL SAFETY FAILURE: CLI permitted non-forced workspace overwrite." >> diagnostics.log
+             cat tmp.log >> diagnostics.log
+          fi
+
+          run_and_log "CARGO AUDIT" cargo audit
+          run_and_log "CARGO DENY" cargo deny check
+          run_and_log "COVERAGE" cargo llvm-cov --package gravitas-engine --all-features --fail-under-lines 90
+          
+          cat diagnostics.log || true
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
