@@ -44,12 +44,12 @@ This project is indexed by GitNexus as **gravitan** (237 symbols, 399 relationsh
 
 ## AI Agent Custom Commands (Google Docs Sync Protocol)
 
-If the user instructs you to run **Command 1**:
+If the user instructs you to run **update_graph**:
 1. Run the codemap and graph generation scripts (e.g., `codemap`, `graphonly`, or `npx gitnexus analyze`).
 2. Read the updated `gravitan_knowledge_graph.json` and `gravitan_files_purpose_and_map.md`.
 3. Use the Google Docs API (via `~/docs-script/` or similar scripts with `~/Downloads/docs_credentials.json`) to push `gravitan_knowledge_graph.json` into Tab 2, and `gravitan_files_purpose_and_map.md` into Tab 1 of the Master Google Doc.
 
-If the user instructs you to run **Command 2**:
+If the user instructs you to run **update_uac**:
 1. Use the Google Docs API to read the Master Google Doc.
 2. Extract the UAC configuration YAML from **Tab 4**.
 3. Overwrite `.github/workflows/uac.yml` with the extracted YAML.
