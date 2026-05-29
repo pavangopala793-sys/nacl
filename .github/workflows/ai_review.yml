@@ -1,4 +1,4 @@
-name: AI Sovereign Prover
+name: CI Quality Gates
 
 on:
   push:
@@ -16,318 +16,59 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: write
     if: github.actor != 'github-actions[bot]' && github.actor != 'dependabot[bot]'
-    outputs:
-      ci_failed: ${{ steps.ci-runner.outputs.failed }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       
-      - name: Run Deterministic Diagnostics
+      - name: Run Quality Checks
         id: ci-runner
         run: |
-          > diagnostics.json
-          # Capture clippy warnings elevated to errors safely
-          cargo clippy --workspace --message-format=json -- -D warnings >> diagnostics.json 2>/dev/null || clippy_failed=1
-          # Capture test output to a separate log
+          echo "Running Cargo Clippy..."
+          cargo clippy --workspace -- -D warnings > clippy.log 2>&1 || clippy_failed=1
+          
+          echo "Running Cargo Test..."
           cargo test --workspace > test.log 2>&1 || test_failed=1
           
           if [ "$clippy_failed" = "1" ] || [ "$test_failed" = "1" ]; then
-            echo "failed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "failed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/upload-artifact@v4
-        if: steps.ci-runner.outputs.failed == 'true'
-        with:
-          name: diag-json
-          path: |
-            diagnostics.json
-            test.log
-          retention-days: 1
-
-  ai-remediation:
-    needs: gather-diagnostics
-    runs-on: ubuntu-latest
-    if: needs.gather-diagnostics.outputs.ci_failed == 'true'
-    permissions:
-      contents: 'write'
-      pull-requests: 'write'
-      id-token: 'write'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: The Circuit Breaker
-        run: |
-          LAST_COMMIT=$(git log -1 --pretty=%B)
-          if [[ "$LAST_COMMIT" == *"chore: autonomous AI"* ]]; then
-            echo "Circuit breaker engaged. AI is looping. Halting."
             exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/download-artifact@v4
-        with:
-          name: diag-json
-          
-      - uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: 'projects/744811815801/locations/global/workloadIdentityPools/github-pool-clean/providers/github-provider-fixed'
-          service_account: 'vertex-express@gen-lang-client-0066887146.iam.gserviceaccount.com'
-          
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - run: pip install google-genai
-
-      - name: Fetch PR Context & Comments
-        id: fetch-context
+      - name: Report Failures to PR
+        if: failure() && github.event_name == 'pull_request'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          > pr_comments.txt
-          if [ -n "$PR_NUMBER" ]; then
-            gh pr view $PR_NUMBER --json comments --jq '.comments[].body' > pr_comments.txt || true
-          fi
+          REPORT="🤖 **CI Quality Gate Failure**
 
-      - name: Run Graph-Directed Sovereign Agent
-        env:
-          GOOGLE_CLOUD_PROJECT: 'gen-lang-client-0066887146'
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
-        run: |
-          python << 'EOF'
-          import os, json, subprocess, sys, re
-          from google import genai
-          from google.genai import types
+          The automated quality checks failed. Please copy the logs below to debug locally.
 
-          RESPONSE_SCHEMA = {
-              "type": "OBJECT",
-              "properties": {
-                  "audit_report": {
-                      "type": "STRING",
-                      "description": "A detailed, step-by-step internal monologue verifying that EVERY human comment and EVERY compiler error has been addressed."
-                  },
-                  "mutations": {
-                      "type": "ARRAY",
-                      "items": {
-                          "type": "OBJECT",
-                          "properties": {
-                              "file_path": {"type": "STRING"},
-                              "start_line": {"type": "INTEGER"},
-                              "end_line": {"type": "INTEGER"},
-                              "replacement_code": {"type": "STRING"}
-                          }
-                      }
-                  }
-              },
-              "required": ["audit_report", "mutations"]
-          }
-
-          def clean_ansi(text):
-              return re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])').sub('', text)
-
-          def post_comment(body):
-              pr = os.environ.get("PR_NUMBER")
-              if pr: 
-                  subprocess.run(["gh", "pr", "comment", pr, "--body", body], env=os.environ)
-              print("\n--- AGENT REPORT ---\n" + body + "\n--------------------\n")
-
-          def resolve_graph_dependencies(failing_files, graph_path="gravitan_knowledge_graph.json"):
-              if not os.path.exists(graph_path): return set()
-              try:
-                  with open(graph_path, "r") as f: graph = json.load(f)
-                  failing_node_ids = {n["id"] for n in graph.get("nodes", []) if n.get("filePath") in failing_files}
-                  connected_ids = set()
-                  for e in graph.get("edges", []):
-                      if e.get("from") in failing_node_ids: connected_ids.add(e.get("to"))
-                      if e.get("to") in failing_node_ids: connected_ids.add(e.get("from"))
-                  deps = {n["filePath"] for n in graph.get("nodes", []) if n["id"] in connected_ids and n.get("filePath")}
-                  return deps - failing_files
-              except:
-                  return set()
-
-          def main():
-              client = genai.Client(vertexai=True, project=os.environ["GOOGLE_CLOUD_PROJECT"], location="global")
-              
-              errors = []
-              failing_files = set()
-              
-              # V11.1: Extreme Log Compressor for Rustc JSON
-              if os.path.exists("diagnostics.json"):
-                  with open("diagnostics.json", "r") as f:
-                      for line in f:
-                          if '"level":"error"' in line:
-                              try:
-                                  raw_err = json.loads(line)
-                                  msg = raw_err.get("message", {})
-                                  primary_spans = [
-                                      f"{s.get('file_name')}:{s.get('line_start')}" 
-                                      for s in msg.get("spans", []) if s.get("is_primary")
-                                  ]
-                                  compressed_err = {
-                                      "code": msg.get("code", {}).get("code", "UNKNOWN") if msg.get("code") else "E_UNKNOWN",
-                                      "message": msg.get("message", "Unknown compilation error"),
-                                      "location": primary_spans[0] if primary_spans else "Unknown location"
-                                  }
-                                  errors.append(compressed_err)
-                                  if primary_spans:
-                                      failing_files.add(primary_spans[0].split(":")[0])
-                              except Exception:
-                                  pass
-              
-              if os.path.exists("test.log"):
-                  with open("test.log", "r") as f:
-                      test_log = f.read()
-                      if "FAILED" in test_log or "panicked" in test_log:
-                          errors.append({"type": "test_failure", "log": test_log[-5000:]}) # Capped to save tokens
-                          failing_files.update(set(re.findall(r"-->\s+(.+?\.rs):", test_log)))
-              
-              human_comments = ""
-              if os.path.exists("pr_comments.txt"):
-                  with open("pr_comments.txt", "r") as f: human_comments = f.read().strip()
-              
-              if not errors and not human_comments: sys.exit(1)
-
-              # Graph-Directed RAG Execution
-              dependency_files = resolve_graph_dependencies(failing_files)
-              context_payload = "=== FAILING TARGET FILES ===\n"
-              for fp in failing_files:
-                  if os.path.exists(fp):
-                      with open(fp, "r") as f: context_payload += f"\n--- {fp} ---\n{f.read()}\n"
-              
-              if dependency_files:
-                  context_payload += "\n=== STRUCTURAL DEPENDENCY FILES (READ-ONLY) ===\n"
-                  for fp in dependency_files:
-                      if os.path.exists(fp):
-                          with open(fp, "r") as f: context_payload += f"\n--- {fp} ---\n{f.read()}\n"
-
-              MAX_RETRIES = 1
-              attempt = 0
-              feedback_context, attempt_history = "", []
-
-              while attempt <= MAX_RETRIES:
-                  prompt = f"""
-                  You are a Staff-Level Rust Compiler Engineer. Resolve the failures using the provided context.
-                  Output your structural changes in strict JSON for the FAILING TARGET FILES only. 
-                  
-                  {context_payload}
-                  
-                  === HUMAN PR COMMENTS ===
-                  {human_comments if human_comments else "None"}
-                  
-                  {feedback_context}
-                  
-                  === COMPILER/TEST ERRORS ===
-                  {json.dumps(errors)}
-                  """
-                  
-                  response = client.models.generate_content(
-                      model="gemini-3.1-pro-preview",
-                      contents=prompt,
-                      config=types.GenerateContentConfig(
-                          temperature=0.0,
-                          response_mime_type="application/json",
-                          response_schema=RESPONSE_SCHEMA
-                      )
-                  )
-                  
-                  try:
-                      payload = json.loads(response.text)
-                      audit_report, mutations = payload.get("audit_report", ""), payload.get("mutations", [])
-                      print(f"\n--- AI AUDIT REPORT ---\n{audit_report}\n")
-                  except:
-                      attempt_history.append(f"**Attempt {attempt + 1}:** Failed to generate a valid JSON payload.")
-                      attempt += 1; continue
-
-                  modified_files, file_mutations = set(), {}
-                  for mut in mutations:
-                      path = mut["file_path"]
-                      if path not in file_mutations: file_mutations[path] = []
-                      file_mutations[path].append(mut)
-
-                  for path, muts in file_mutations.items():
-                      if not os.path.exists(path) or path not in failing_files: continue
-                      with open(path, "r") as f: lines = f.readlines()
-                      
-                      muts.sort(key=lambda x: x["start_line"], reverse=True)
-                      for mut in muts:
-                          start, end, code = mut["start_line"], mut["end_line"], mut["replacement_code"]
-                          if start < 1 or end > len(lines) or start > end: continue
-                          replacement_lines = [c + "\n" for c in code.split("\n")]
-                          if not code.endswith("\n"): replacement_lines[-1] = replacement_lines[-1].rstrip("\n") + "\n"
-                          lines[start-1:end] = replacement_lines
-                          modified_files.add(path)
-                      
-                      if path in modified_files:
-                          with open(path, "w") as f: f.writelines(lines)
-
-                  if not modified_files:
-                      attempt_history.append(f"**Attempt {attempt + 1}:** No valid files were modified.")
-                      attempt += 1; continue
-
-                  print(f"Attempt {attempt + 1}: Proving AST and Logic constraints...")
-                  proof_clippy = subprocess.run(["cargo", "clippy", "--workspace", "--", "-D", "warnings"], capture_output=True, text=True)
-                  proof_test = subprocess.run(["cargo", "test", "--workspace"], capture_output=True, text=True)
-                  
-                  if proof_clippy.returncode != 0 or proof_test.returncode != 0:
-                      for f in modified_files: subprocess.run(["git", "checkout", "--", f])
-                      clean_failure = clean_ansi(proof_clippy.stderr[-2000:] if proof_clippy.returncode != 0 else proof_test.stdout[-2000:])
-                      attempt_history.append(f"**Attempt {attempt + 1} Failed.** Output:\n```rust\n{clean_failure}\n```")
-                      feedback_context = f"WARNING: Your previous attempt failed compilation:\n```rust\n{clean_failure}\n```\n"
-                      attempt += 1
-                  else:
-                      post_comment(f"🤖 **Prover Success:** PR comments and quality gates resolved.\n\n### 📋 AI Audit Report\n{audit_report}")
-                      sys.exit(0)
-
-              report = "🤖 **Prover Alert: Manual Intervention Required.**\n\nNo commits were made. Proofs consistently failed.\n\n"
-              if human_comments: report += f"### 📝 Original Human Comments\n{human_comments}\n\n"
-              report += "### 🔍 Autopsy Report (AI Fix Attempts)\n\n" + "\n\n".join(attempt_history)
-              post_comment(report)
-              sys.exit(1)
-
-          if __name__ == "__main__":
-              main()
-          EOF
-
-      - name: Promote Verified Proofs
-        env:
-          GITHUB_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
-          IS_PR: ${{ github.event_name == 'pull_request' }}
-        run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git
-          git add -u
+          "
           
-          # This only runs if the Python script exited with 0 (Success)
-          if ! git diff --staged --quiet; then
-            if [ "$IS_PR" = "true" ]; then
-              echo "Pull request context detected. Committing directly to upstream branch..."
-              git commit -m "chore: autonomous AI compilation fix"
-              git push origin HEAD:${{ github.head_ref }}
-            else
-              echo "Push context detected. Isolating remediation to new PR branch..."
-              BRANCH_NAME="ai-fix-$(date +%s)"
-              git checkout -b $BRANCH_NAME
-              git commit -m "chore: autonomous AI compilation fix"
-              git push origin $BRANCH_NAME
-              
-              gh pr create \
-                --base main \
-                --head $BRANCH_NAME \
-                --title "🤖 AI Auto-Fix: Main Branch Diagnostics" \
-                --body "This PR contains automated compilation and verification fixes generated by the Sovereign Agent in response to a failed push to main."
-            fi
-          else
-             echo "No changes needed."
+          if grep -q "error:" clippy.log; then
+            REPORT+="<details><summary><b>Clippy Errors</b></summary>
+
+          \`\`\`rust
+          $(tail -n 100 clippy.log)
+          \`\`\`
+          </details>
+
+          "
           fi
+          
+          if grep -q "FAILED" test.log || grep -q "panicked" test.log; then
+            REPORT+="<details><summary><b>Test Failures</b></summary>
+
+          \`\`\`rust
+          $(tail -n 100 test.log)
+          \`\`\`
+          </details>
+          "
+          fi
+          
+          gh pr comment $PR_NUMBER --body "$REPORT"
