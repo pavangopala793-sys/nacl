@@ -14,7 +14,8 @@ concurrency:
 jobs:
   gather-diagnostics:
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read
     if: github.actor != 'github-actions[bot]' && github.actor != 'dependabot[bot]'
     outputs:
       ci_failed: ${{ steps.ci-runner.outputs.failed }}
