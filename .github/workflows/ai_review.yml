@@ -41,7 +41,7 @@ jobs:
       - name: Run Claude Opus 4.8 Task
         env:
           GOOGLE_CLOUD_PROJECT: 'gen-lang-client-0066887146' # REPLACE WITH YOUR PROJECT ID
-          GOOGLE_CLOUD_LOCATION: 'us-east5'    # Claude Opus is hosted in us-east5
+          GOOGLE_CLOUD_LOCATION: 'us'    # Claude Opus 4.8 is hosted in multi-region 'us'
         run: |
           python -c "
           import os
