@@ -40,23 +40,53 @@ jobs:
 
       - name: Run Claude Opus 4.8 Task
         env:
-          GOOGLE_CLOUD_PROJECT: 'gen-lang-client-0066887146' # REPLACE WITH YOUR PROJECT ID
-          GOOGLE_CLOUD_LOCATION: 'us'    # Claude Opus 4.8 is hosted in multi-region 'us'
+          GOOGLE_CLOUD_PROJECT: 'gen-lang-client-0066887146'
+          GOOGLE_CLOUD_LOCATION: 'global'
         run: |
-          python -c "
+          python -c '
           import os
           from anthropic import AnthropicVertex
 
-          # The SDK automatically uses Application Default Credentials (ADC) from the auth step
-          client = AnthropicVertex(
-              region=os.environ.get('GOOGLE_CLOUD_LOCATION', 'us-central1'), 
-              project_id=os.environ.get('GOOGLE_CLOUD_PROJECT')
-          )
+          # 1. Configuration based strictly on the Model Garden Docs
+          LOCATION = "global"
+          PROJECT_ID = "gen-lang-client-0066887146"
 
-          message = client.messages.create(
-              model='claude-opus-4-8',
-              max_tokens=1024,
-              messages=[{'role': 'user', 'content': 'Hello from GitHub Actions!'}]
-          )
-          print(message.content[0].text)
-          "
+          def main():
+              # 2. Initialize the client (Auth is handled by the GitHub Action environment)
+              client = AnthropicVertex(
+                  region=LOCATION, 
+                  project_id=PROJECT_ID
+              )
+
+              # Note: In production, fetch the actual git diff code here
+              code_to_review = """
+              def process_transaction(user_id, amount):
+                  user = get_user(user_id)
+                  user.balance += amount
+                  save_user(user)
+              """
+
+              print("Sending code tracking segments to Claude Opus 4.8 for logical audit...")
+
+              # 3. Message creation exactly as defined in the AnthropicVertex SDK docs
+              message = client.messages.create(
+                  max_tokens=4096,
+                  messages=[
+                      {
+                          "role": "user",
+                          "content": (
+                              "You are a Senior Chief Auditor. Trace all execution pathways, "
+                              "race conditions, and state mutations for this diff code. "
+                              f"Provide precise corrections:\n\n{code_to_review}"
+                          )
+                      }
+                  ],
+                  model="claude-opus-4-8"
+              )
+              
+              print("\n=== CLAUDE OPUS 4.8 ARCHITECTURAL REVIEW ===")
+              print(message.content[0].text)
+
+          if __name__ == "__main__":
+              main()
+          '
