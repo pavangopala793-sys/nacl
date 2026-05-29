@@ -24,7 +24,7 @@ jobs:
         uses: google-github-actions/auth@v2
         with:
           # REPLACE WITH YOUR ACTUAL WIF PROVIDER STRING
-          workload_identity_provider: 'projects/744811815801/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider'
+          workload_identity_provider: 'projects/744811815801/locations/global/workloadIdentityPools/github-pool-clean/providers/github-provider-fixed'
           # REPLACE WITH YOUR SERVICE ACCOUNT EMAIL
           service_account: 'vertex-express@gen-lang-client-0066887146.iam.gserviceaccount.com'
 
