@@ -26,10 +26,10 @@ pub enum TokenKind {
     Dot,          // .
 
     // Arithmetic Operators
-    Plus,     // +
-    Star,     // *
-    Slash,    // /
-    Percent,  // %
+    Plus,    // +
+    Star,    // *
+    Slash,   // /
+    Percent, // %
 
     // Valid Core Annotations
     AllowDataLoss,
@@ -218,7 +218,7 @@ impl<'a> Tokenizer<'a> {
                     if remaining_bytes.get(i + 1).is_some_and(|&nb| nb.is_ascii_digit()) {
                         has_decimal = true;
                         end += 1; // consume the dot
-                        i += 1;   // i now points at the confirmed digit; next iteration consumes it
+                        i += 1; // i now points at the confirmed digit; next iteration consumes it
                     } else {
                         // Trailing dot: stop here, emit the integer portion.
                         break;
@@ -290,7 +290,14 @@ impl<'a> Tokenizer<'a> {
                 TokenKind::Identifier
             };
 
-            return Ok(Some(Token { kind, lexeme, start_pos: start, end_pos: self.cursor, line, col }));
+            return Ok(Some(Token {
+                kind,
+                lexeme,
+                start_pos: start,
+                end_pos: self.cursor,
+                line,
+                col,
+            }));
         }
 
         Err(LedgerError::Governance(format!(
@@ -317,10 +324,7 @@ impl<'a> Tokenizer<'a> {
     ///
     /// # Panics
     /// Does not panic. Returns `Err` for unclosed literals.
-    fn tokenize_string_literal(
-        &mut self,
-        quote: char,
-    ) -> Result<Option<Token<'a>>, LedgerError> {
+    fn tokenize_string_literal(&mut self, quote: char) -> Result<Option<Token<'a>>, LedgerError> {
         // Fix #4: Reject non-ASCII quote characters before casting to u8, since
         // `char as u8` silently truncates any char whose codepoint exceeds 0xFF.
         // In practice the grammar only produces '"' or '\'' as quote, both ASCII,
@@ -368,7 +372,14 @@ impl<'a> Tokenizer<'a> {
         self.advance_position(lexeme);
         self.cursor = end_pos;
 
-        Ok(Some(Token { kind: TokenKind::StringLiteral, lexeme, start_pos: start, end_pos, line, col }))
+        Ok(Some(Token {
+            kind: TokenKind::StringLiteral,
+            lexeme,
+            start_pos: start,
+            end_pos,
+            line,
+            col,
+        }))
     }
 
     /// Skipping utility supporting multiple comment styles: `//`, `--`, and `/* block comments */`.
@@ -635,10 +646,8 @@ mod tests {
         let res = tokenizer.next_token();
         assert!(res.is_err());
         let err = res.unwrap_err();
-        assert!(
-            matches!(err, LedgerError::Governance(ref msg)
-                if msg.contains("Lexical identification error") && msg.contains('#'))
-        );
+        assert!(matches!(err, LedgerError::Governance(ref msg)
+                if msg.contains("Lexical identification error") && msg.contains('#')));
     }
 
     #[test]
@@ -787,7 +796,7 @@ mod tests {
     #[test]
     fn test_nested_block_comment_closes_on_first_end() {
         // "/* outer /* inner */ still-here */" — closes at first */
-        // so "still-here" becomes tokens, then "*/" is a Star + GreaterThan... 
+        // so "still-here" becomes tokens, then "*/" is a Star + GreaterThan...
         // actually "/" is Slash. Let's just check the first token after is an identifier.
         let source = "/* outer /* inner */ still_here";
         let mut tokenizer = Tokenizer::new(source);
