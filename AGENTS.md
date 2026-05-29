@@ -44,6 +44,8 @@ This project is indexed by GitNexus as **gravitan** (237 symbols, 399 relationsh
 
 ## AI Agent Custom Commands (Google Docs Sync Protocol)
 
+**CRITICAL RULE:** If you create any new custom AI commands in the future, you MUST automatically document them as a new row in the Commands Registry Google Doc (ID: `1826urOrXfUOLhFZe_aBNmap5MwkQoDd2KosiXBjRLt4`) using the Google Docs API.
+
 If the user instructs you to run **update_graph**:
 1. Run the codemap and graph generation scripts (e.g., `codemap`, `graphonly`, or `npx gitnexus analyze`).
 2. Read the updated `gravitan_knowledge_graph.json` and `gravitan_files_purpose_and_map.md`.
