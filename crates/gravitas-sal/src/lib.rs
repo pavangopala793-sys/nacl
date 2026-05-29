@@ -33,7 +33,5 @@ pub trait StorageAbstraction {
     ///
     /// Returns `Ok(String)` containing the serialized query result on success.
     /// Returns `Err(SalError)` if the query execution or parameter binding fails.
-    fn query_with_params(&self, query_string: &str, _params: &[&str]) -> Result<String, SalError> {
-        self.query(query_string)
-    }
+    fn query_with_params(&self, query_string: &str, params: &[&str]) -> Result<String, SalError>;
 }
