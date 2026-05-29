@@ -38,25 +38,22 @@ jobs:
           python -m pip install --upgrade pip
           pip install google-cloud-aiplatform anthropic[vertex]
 
-      - name: Run Claude Opus 4.8 Task
+      - name: Run Gemini 3.1 Pro Task
         env:
           GOOGLE_CLOUD_PROJECT: 'gen-lang-client-0066887146'
-          GOOGLE_CLOUD_LOCATION: 'global'
+          GOOGLE_CLOUD_LOCATION: 'us-central1'
         run: |
           python -c '
           import os
-          from anthropic import AnthropicVertex
+          import vertexai
+          from vertexai.generative_models import GenerativeModel
 
-          # 1. Configuration based strictly on the Model Garden Docs
-          LOCATION = "global"
-          PROJECT_ID = "gen-lang-client-0066887146"
+          LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1")
+          PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT")
 
           def main():
-              # 2. Initialize the client (Auth is handled by the GitHub Action environment)
-              client = AnthropicVertex(
-                  region=LOCATION, 
-                  project_id=PROJECT_ID
-              )
+              vertexai.init(project=PROJECT_ID, location=LOCATION)
+              model = GenerativeModel("gemini-3.1-pro")
 
               # Note: In production, fetch the actual git diff code here
               code_to_review = """
@@ -66,26 +63,43 @@ jobs:
                   save_user(user)
               """
 
-              print("Sending code tracking segments to Claude Opus 4.8 for logical audit...")
-
-              # 3. Message creation exactly as defined in the AnthropicVertex SDK docs
-              message = client.messages.create(
-                  max_tokens=4096,
-                  messages=[
-                      {
-                          "role": "user",
-                          "content": (
-                              "You are a Senior Chief Auditor. Trace all execution pathways, "
-                              "race conditions, and state mutations for this diff code. "
-                              f"Provide precise corrections:\n\n{code_to_review}"
-                          )
-                      }
-                  ],
-                  model="claude-opus-4-8"
+              contents = (
+                  "SYSTEM_LOGIC_KERNEL_DIRECTIVE: Operate strictly as an automated Mathematical Proof Engine "
+                  "and Axiomatic Semantic Analyzer. Absolute zero-allocation for natural language prose or conversational filler. "
+                  "Parse the input data exclusively as a state-transition machine to be formally falsified.\n\n"
+                  
+                  "FORMAL VERIFICATION CONSTRAINTS:\n"
+                  "1. STATE INVARIANT ATTRITION: Construct a symbolic execution graph of the system. Deduce any sequence "
+                  "of mutations or input spaces that forces the execution state outside of defined safe invariants.\n"
+                  "2. CONCURRENCY EXHAUSTION PROOF: Exhaustively prove or disprove strict thread-safety, memory-barrier "
+                  "visibility, race conditions, reentrancy traps, and non-atomic state interleaving under maximum parallel schedules.\n"
+                  "3. COGNITIVE BOUNDARY TRACING: Compute the exact limits for index boundary parameters, mathematical "
+                  "truncation errors, floating-point precision loss, and unhandled integer/float overflow boundaries.\n"
+                  "4. DATA FLOW INTEGRITY: Execute a strict taint-analysis trace from entry properties to database/state sinks. "
+                  "Isolate any pathway where implicit state corruption or unvalidated execution injection is possible.\n\n"
+                  
+                  "TELEMETRY CONTRACT CONSTRAINT:\n"
+                  "If the input structure passes formal semantic validation with zero logical defects, return exactly this payload and nothing else:\n"
+                  "{\"status\": \"VERIFIED\", \"violations_count\": 0}\n\n"
+                  "If system violations or logical regressions exist, suppress all natural language explanation and compile output strictly to this markdown schema:\n\n"
+                  
+                  "### CRITICAL_FAULT_TRACE // [SEVERITY] -> <ALGORITHMIC_ID>\n"
+                  "- **Mathematical Trace**: <Formal logic proof or linear trace conditions showing the state-machine failure>\n"
+                  "- **Systemic Impact**: <Exact runtime deadlock, corruption pattern, or edge-case failure mode induced>\n"
+                  "- **Deterministic Patch**:\n"
+                  "```\n"
+                  "<Optimally engineered, completely refactored, vulnerability-free implementation block>\n"
+                  "```\n\n"
+                  
+                  f"TARGET_COMPILATION_DATA:\n\n{code_to_review}"
               )
+
+              print("Sending code tracking segments to Gemini 3.1 Pro for logical audit...")
+
+              response = model.generate_content(contents)
               
-              print("\n=== CLAUDE OPUS 4.8 ARCHITECTURAL REVIEW ===")
-              print(message.content[0].text)
+              print("\n=== GEMINI 3.1 PRO ARCHITECTURAL REVIEW ===")
+              print(response.text)
 
           if __name__ == "__main__":
               main()
