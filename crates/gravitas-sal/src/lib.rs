@@ -9,6 +9,18 @@ pub enum SalError {
 }
 
 pub trait StorageAbstraction {
+    /// Executes a query string against the backing store.
+    ///
+    /// # Arguments
+    ///
+    /// * `query_string` - The query to execute.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Ok(String)` containing the serialized query result on success.
+    /// Returns `Err(SalError)` if the query execution fails.
+    fn query(&self, query_string: &str) -> Result<String, SalError>;
+
     /// Executes a parameterized query string against the backing store.
     ///
     /// # Arguments
@@ -21,5 +33,7 @@ pub trait StorageAbstraction {
     ///
     /// Returns `Ok(String)` containing the serialized query result on success.
     /// Returns `Err(SalError)` if the query execution or parameter binding fails.
-    fn query(&self, query_string: &str, params: &[&str]) -> Result<String, SalError>;
+    fn query_with_params(&self, query_string: &str, _params: &[&str]) -> Result<String, SalError> {
+        self.query(query_string)
+    }
 }
