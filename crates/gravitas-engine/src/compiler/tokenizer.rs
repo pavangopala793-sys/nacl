@@ -207,7 +207,7 @@ impl<'a> Tokenizer<'a> {
             let mut i = 0;
 
             while i < remaining_bytes.len() {
-                let b = remaining_bytes[i];
+                let b = *remaining_bytes.get(i).unwrap();
                 if b.is_ascii_digit() {
                     end += 1;
                     i += 1;
@@ -389,7 +389,7 @@ impl<'a> Tokenizer<'a> {
     ///
     /// Fix #2: Nested block comments (`/* outer /* inner */ ... */`) are NOT supported.
     /// The scanner closes on the first `*/` it encounters, which matches the behaviour of
-    /// SQL dialects (PostgreSQL, MySQL) and C. Callers should not nest block comments.
+    /// SQL dialects (`PostgreSQL`, `MySQL`) and C. Callers should not nest block comments.
     fn skip_whitespace_and_comments(&mut self) -> Result<(), LedgerError> {
         while let Some(remaining) = self.source.get(self.cursor..) {
             let trimmed = remaining.trim_start();
@@ -411,7 +411,7 @@ impl<'a> Tokenizer<'a> {
                     // whitespace_len == 0 here (we only reach this branch after the
                     // whitespace block above found nothing to trim), cursor already
                     // points at the first char of `trimmed`, so the arithmetic is exact.
-                    let consumed = &trimmed[..line_end + 1];
+                    let consumed = &trimmed[..=line_end];
                     self.advance_position(consumed);
                     self.cursor += line_end + 1;
                 } else {
