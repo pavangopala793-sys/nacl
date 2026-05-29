@@ -271,11 +271,14 @@ jobs:
                       "OUTPUT CONTRACT:\n\n"
                       "If zero violations are found across all nine axes, return exactly:\n"
                       "{\"status\": \"VERIFIED\", \"violations_count\": 0}\n\n"
-                      "Otherwise, to preserve output tokens, DO NOT emit your summary table or reasoning. "
-                      "You MUST immediately output exactly one ````rust code block containing the FULL, "
-                      "complete, patched contents of the ENTIRE file. Do not output partial snippets. "
-                      "We will completely overwrite the source file with this block. The code must be "
-                      "completely standalone and compilable.\n\n"
+                      "Otherwise, you MUST apply your fixes using one or more SEARCH/REPLACE blocks. "
+                      "DO NOT output the full file. Do not output a summary table or reasoning.\n"
+                      "Format EACH block exactly as follows (including the 7 angle brackets and equal signs):\n\n"
+                      "<<<<<<<\n"
+                      "exact original lines of code to replace (must match perfectly, including whitespace)\n"
+                      "=======\n"
+                      "new replacement lines of code\n"
+                      ">>>>>>>\n\n"
                       f"TARGET_FILE: {file_path}\n"
                       f"TARGET_CODE:\n\n{source_code}"
                   )
@@ -312,7 +315,6 @@ jobs:
                   try:
                       text = response.text
                   except Exception as e:
-                      print("Exception reading response text:", e)
                       text = None
 
                   print(f"\n=== GEMINI 3.1 PRO PREVIEW REVIEW FOR {file_path} ===")
@@ -325,15 +327,24 @@ jobs:
                       print(text)
                   
                   if "VERIFIED" not in text:
-                      # Extract the very last ```rust block
-                      blocks = re.findall(r"```rust\n(.*?)```", text, flags=re.DOTALL)
+                      import re
+                      blocks = re.findall(r"<<<<<<<\n(.*?)\n=======\n(.*?)\n>>>>>>>", text, flags=re.DOTALL)
                       if blocks:
-                          patched_code = blocks[-1]
+                          with open(file_path, "r") as f:
+                              original_code = f.read()
+                          
+                          patched_code = original_code
+                          for old, new in blocks:
+                              if old in patched_code:
+                                  patched_code = patched_code.replace(old, new)
+                              else:
+                                  print(f"-> WARNING: Could not find exact match for a block in {file_path}")
+                          
                           with open(file_path, "w") as f:
                               f.write(patched_code)
-                          print(f"-> Successfully extracted and applied patch to {file_path}")
+                          print(f"-> Successfully extracted and applied {len(blocks)} patches to {file_path}")
                       else:
-                          print(f"-> Failed to extract full patch block for {file_path}")
+                          print(f"-> Failed to extract any valid search/replace blocks for {file_path}")
 
           if __name__ == "__main__":
               main()
