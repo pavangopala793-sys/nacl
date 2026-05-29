@@ -41,7 +41,7 @@ jobs:
       - name: Run Claude Opus 4.8 Task
         env:
           GOOGLE_CLOUD_PROJECT: 'gen-lang-client-0066887146' # REPLACE WITH YOUR PROJECT ID
-          GOOGLE_CLOUD_LOCATION: 'us-east5'    # Claude Opus is hosted in us-east5
+          GOOGLE_CLOUD_LOCATION: 'us-central1'    # Claude models on Vertex are typically hosted in us-central1 or europe-west1
         run: |
           python -c "
           import os
@@ -54,7 +54,7 @@ jobs:
           )
 
           message = client.messages.create(
-              model='claude-3-opus@20240229',
+              model='claude-opus-4-8',
               max_tokens=1024,
               messages=[{'role': 'user', 'content': 'Hello from GitHub Actions!'}]
           )
