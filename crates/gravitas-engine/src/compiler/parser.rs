@@ -16,23 +16,15 @@ pub struct NodeId(pub u32);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AstNode<'a> {
-    Literal {
-        value: &'a str,
-        span: Span,
-    },
-    Identifier {
-        name: &'a str,
-        span: Span,
-    },
-    BinaryOp {
-        left: NodeId,
-        operator: u8,
-        right: NodeId,
-        span: Span,
-    },
+    Literal { value: &'a str, span: Span },
+    Identifier { name: &'a str, span: Span },
+    BinaryOp { left: NodeId, operator: u8, right: NodeId, span: Span },
 }
 
-const _: () = assert!(std::mem::size_of::<AstNode>() <= 32, "AstNode exceeded 32 bytes. CPU cache locality compromised.");
+const _: () = assert!(
+    std::mem::size_of::<AstNode>() <= 32,
+    "AstNode exceeded 32 bytes. CPU cache locality compromised."
+);
 
 #[derive(Debug, Default)]
 pub struct AstArena<'a> {
@@ -138,8 +130,10 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
 
     fn parse_expr_internal(&mut self, binding_power: u8, depth: u16) -> Result<NodeId, ParseError> {
         if depth > MAX_PARSE_DEPTH {
-            let span = self.tokens.peek()
-                .map_or(Span { start: 0, end: 0 }, |t| Span { start: t.start_pos as u32, end: t.end_pos as u32 });
+            let span = self.tokens.peek().map_or(Span { start: 0, end: 0 }, |t| Span {
+                start: t.start_pos as u32,
+                end: t.end_pos as u32,
+            });
             return Err(ParseError::RecursionLimitExceeded(span));
         }
 
@@ -152,7 +146,7 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
             }
             left = self.parse_infix(left, next_bp, depth + 1)?;
         }
-        
+
         Ok(left)
     }
 
@@ -168,10 +162,10 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
         if depth > MAX_PARSE_DEPTH {
             return Err(ParseError::RecursionLimitExceeded(Span { start: 0, end: 0 }));
         }
-        
+
         let token = self.advance()?;
         let span = Span { start: token.start_pos as u32, end: token.end_pos as u32 };
-        
+
         match token.kind {
             TokenKind::Identifier => {
                 self.arena.push(AstNode::Identifier { name: token.lexeme, span })
@@ -179,9 +173,10 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
             TokenKind::NumericLiteral | TokenKind::StringLiteral => {
                 self.arena.push(AstNode::Literal { value: token.lexeme, span })
             }
-            _ => {
-                Err(ParseError::InvalidSyntax { message: "Expected identifier or literal".to_string(), span })
-            }
+            _ => Err(ParseError::InvalidSyntax {
+                message: "Expected identifier or literal".to_string(),
+                span,
+            }),
         }
     }
 
@@ -199,20 +194,24 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
             TokenKind::Percent => 5,
             _ => 0,
         };
-        
+
         let right = self.parse_expr_internal(Self::infix_binding_power(token.kind), depth)?;
         let right_node = self.arena.get(right).ok_or(ParseError::UnexpectedEOF)?;
         let right_span = match right_node {
-            AstNode::Literal { span, .. } | AstNode::Identifier { span, .. } | AstNode::BinaryOp { span, .. } => *span,
+            AstNode::Literal { span, .. }
+            | AstNode::Identifier { span, .. }
+            | AstNode::BinaryOp { span, .. } => *span,
         };
-        
+
         let left_node = self.arena.get(left).ok_or(ParseError::UnexpectedEOF)?;
         let left_span = match left_node {
-            AstNode::Literal { span, .. } | AstNode::Identifier { span, .. } | AstNode::BinaryOp { span, .. } => *span,
+            AstNode::Literal { span, .. }
+            | AstNode::Identifier { span, .. }
+            | AstNode::BinaryOp { span, .. } => *span,
         };
-        
+
         let span = Span { start: left_span.start, end: right_span.end };
-        
+
         self.arena.push(AstNode::BinaryOp { left, operator, right, span })
     }
 }
@@ -226,26 +225,53 @@ mod tests {
     #[test]
     fn test_topology() {
         let tokens = vec![
-            Token { kind: TokenKind::Identifier, lexeme: "a", start_pos: 0, end_pos: 1, line: 1, col: 1 },
+            Token {
+                kind: TokenKind::Identifier,
+                lexeme: "a",
+                start_pos: 0,
+                end_pos: 1,
+                line: 1,
+                col: 1,
+            },
             Token { kind: TokenKind::Plus, lexeme: "+", start_pos: 2, end_pos: 3, line: 1, col: 3 },
-            Token { kind: TokenKind::Identifier, lexeme: "b", start_pos: 4, end_pos: 5, line: 1, col: 5 },
+            Token {
+                kind: TokenKind::Identifier,
+                lexeme: "b",
+                start_pos: 4,
+                end_pos: 5,
+                line: 1,
+                col: 5,
+            },
             Token { kind: TokenKind::Star, lexeme: "*", start_pos: 6, end_pos: 7, line: 1, col: 7 },
-            Token { kind: TokenKind::Identifier, lexeme: "c", start_pos: 8, end_pos: 9, line: 1, col: 9 },
+            Token {
+                kind: TokenKind::Identifier,
+                lexeme: "c",
+                start_pos: 8,
+                end_pos: 9,
+                line: 1,
+                col: 9,
+            },
         ];
-        
+
         let mut parser = Parser::new(tokens.into_iter(), 5);
         let root = parser.parse_expression(0).unwrap();
-        
+
         let result = parser.finish(vec![root]);
-        
+
         assert_eq!(result.arena.nodes.len(), 5);
         let root_node = result.arena.get(root).unwrap();
-        
+
         if let AstNode::BinaryOp { left: _, operator, right, span: _ } = root_node {
             assert_eq!(*operator, 1); // Plus
-            
+
             let right_node = result.arena.get(*right).unwrap();
-            if let AstNode::BinaryOp { left: _inner_left, operator: inner_op, right: _inner_right, .. } = right_node {
+            if let AstNode::BinaryOp {
+                left: _inner_left,
+                operator: inner_op,
+                right: _inner_right,
+                ..
+            } = right_node
+            {
                 assert_eq!(*inner_op, 2); // Star
             } else {
                 panic!("Expected binary op on right");

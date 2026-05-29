@@ -19,3 +19,9 @@ name = "parse_infra_target"
 path = "fuzz_targets/parse_infra_target.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "fuzz_ast_parser"
+path = "fuzz_targets/fuzz_ast_parser.rs"
+test = false
+doc = false
