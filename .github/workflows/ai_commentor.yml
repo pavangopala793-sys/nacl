@@ -9,9 +9,94 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  static-evidence:
+    name: Collect Static Review Evidence
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Initialize Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Stateful Cargo cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Run deterministic checks
+        run: |
+          python << 'EOF'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          MAX_COMMAND_OUTPUT = 30_000
+
+
+          def command_output(stdout, stderr) -> str:
+            parts = []
+            for stream in (stdout, stderr):
+              if not stream:
+                continue
+              if isinstance(stream, bytes):
+                parts.append(stream.decode("utf-8", errors="replace"))
+              else:
+                parts.append(str(stream))
+            return "".join(parts)
+
+
+          def run(command, timeout=900):
+            try:
+              completed = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+              )
+              output = command_output(completed.stdout, completed.stderr)
+              exit_code = completed.returncode
+            except subprocess.TimeoutExpired as exc:
+              output = command_output(exc.stdout, exc.stderr) + "\n[command timed out]\n"
+              exit_code = 124
+
+            if len(output) > MAX_COMMAND_OUTPUT:
+              output = output[:MAX_COMMAND_OUTPUT] + "\n[output truncated after semantic command boundary]\n"
+
+            return {
+              "command": " ".join(command),
+              "exit_code": exit_code,
+              "output": output,
+            }
+
+
+          checks = [
+            ["cargo", "fmt", "--all", "--", "--check"],
+            ["cargo", "check", "--workspace", "--all-targets", "--all-features"],
+            ["cargo", "clippy", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings"],
+            ["cargo", "test", "--workspace", "--all-features"],
+          ]
+
+          Path(".ai-review").mkdir(exist_ok=True)
+          Path(".ai-review/static-evidence.json").write_text(
+            json.dumps({"deterministic_checks": [run(command) for command in checks]}, indent=2),
+            encoding="utf-8",
+          )
+          EOF
+
+      - name: Upload static review evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-review-evidence
+          path: .ai-review/static-evidence.json
+
   ai-review:
     # Only run the elevated job when the PR head repo is the same as the base repo
     if: github.event.pull_request.head.repo.full_name == github.repository
+    needs: static-evidence
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -31,13 +116,11 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Initialize Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Download static review evidence
+        uses: actions/download-artifact@v4
         with:
-          components: clippy, rustfmt
-
-      - name: Stateful Cargo cache
-        uses: swatinem/rust-cache@v2
+          name: static-review-evidence
+          path: .ai-review
 
       - name: Install Python dependencies
         run: pip install google-genai
@@ -77,10 +160,15 @@ jobs:
 
 
           def command_output(stdout, stderr) -> str:
-            output = (stdout or b"") + (stderr or b"")
-            if isinstance(output, bytes):
-              return output.decode("utf-8", errors="replace")
-            return output
+            parts = []
+            for stream in (stdout, stderr):
+              if not stream:
+                continue
+              if isinstance(stream, bytes):
+                parts.append(stream.decode("utf-8", errors="replace"))
+              else:
+                parts.append(str(stream))
+            return "".join(parts)
 
 
           def run(command, timeout=600):
@@ -170,25 +258,20 @@ jobs:
             return "\n".join(blocks)
 
 
-          def run_evidence_checks():
-            checks = [
-              ["cargo", "fmt", "--all", "--", "--check"],
-              ["cargo", "check", "--workspace", "--all-targets", "--all-features"],
-              ["cargo", "clippy", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings"],
-              ["cargo", "test", "--workspace", "--all-features"],
-            ]
-            results = []
-            for command in checks:
-              try:
-                results.append(run(command, timeout=900))
-              except subprocess.TimeoutExpired as exc:
-                output = command_output(exc.stdout, exc.stderr)
-                results.append({
-                  "command": " ".join(command),
-                  "exit_code": 124,
-                  "output": output[:MAX_COMMAND_OUTPUT] + "\n[command timed out]\n",
-                })
-            return results
+          def load_static_evidence():
+            evidence_path = Path(".ai-review/static-evidence.json")
+            if not evidence_path.exists():
+              return {
+                "deterministic_checks": [],
+                "collection_error": "static review evidence artifact was not found",
+              }
+            try:
+              return json.loads(evidence_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+              return {
+                "deterministic_checks": [],
+                "collection_error": f"failed to parse static review evidence: {exc}",
+              }
 
 
           def main():
@@ -203,7 +286,7 @@ jobs:
 
             files, files_result = changed_files(pr_number)
             file_snapshot = read_changed_file_snapshot(files)
-            check_results = run_evidence_checks()
+            static_evidence = load_static_evidence()
 
             context = ""
             if os.path.exists("gravitan_knowledge_graph.json"):
@@ -227,7 +310,8 @@ jobs:
             evidence = {
               "diff_collection": diff_result,
               "changed_files_collection": files_result,
-              "deterministic_checks": check_results,
+              "deterministic_checks": static_evidence.get("deterministic_checks", []),
+              "static_evidence_collection_error": static_evidence.get("collection_error"),
             }
 
             pr_block = "<pr_diff><![CDATA[\n" + cdata(pr_diff) + "\n]]></pr_diff>\n"
@@ -273,7 +357,7 @@ jobs:
             """
 
             response = client.models.generate_content(
-              model="gemini-3.1-pro-preview",
+              model="gemini-3-pro-preview",
               contents=prompt
             )
 
