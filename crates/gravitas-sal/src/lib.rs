@@ -14,7 +14,7 @@ pub trait StorageAbstraction {
     /// # Arguments
     ///
     /// * `query_string` - The query template to execute.
-    /// * `params` - The parameters to bind to the query template. Passing dynamic 
+    /// * `params` - The parameters to bind to the query template. Passing dynamic
     ///   data through parameters rather than string interpolation prevents injection attacks.
     ///
     /// # Errors
