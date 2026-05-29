@@ -207,7 +207,7 @@ impl<'a> Tokenizer<'a> {
             let mut i = 0;
 
             while i < remaining_bytes.len() {
-                let b = remaining_bytes[i];
+                let b = *remaining_bytes.get(i).unwrap();
                 if b.is_ascii_digit() {
                     end += 1;
                     i += 1;
