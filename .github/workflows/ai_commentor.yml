@@ -76,6 +76,13 @@ jobs:
             return text.replace("]]>", "]]]]><![CDATA[>")
 
 
+          def command_output(stdout, stderr) -> str:
+            output = (stdout or b"") + (stderr or b"")
+            if isinstance(output, bytes):
+              return output.decode("utf-8", errors="replace")
+            return output
+
+
           def run(command, timeout=600):
             completed = subprocess.run(
               command,
@@ -83,7 +90,7 @@ jobs:
               text=True,
               timeout=timeout,
             )
-            output = (completed.stdout or "") + (completed.stderr or "")
+            output = command_output(completed.stdout, completed.stderr)
             if len(output) > MAX_COMMAND_OUTPUT:
               output = output[:MAX_COMMAND_OUTPUT] + "\n[output truncated after semantic command boundary]\n"
             return {
@@ -175,7 +182,7 @@ jobs:
               try:
                 results.append(run(command, timeout=900))
               except subprocess.TimeoutExpired as exc:
-                output = ((exc.stdout or "") + (exc.stderr or ""))
+                output = command_output(exc.stdout, exc.stderr)
                 results.append({
                   "command": " ".join(command),
                   "exit_code": 124,
