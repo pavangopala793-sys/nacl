@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
@@ -46,6 +48,8 @@ jobs:
         run: |
           python << 'EOF'
           import os
+          import re
+          import subprocess
           from google import genai
           from google.genai import types
 
@@ -53,196 +57,198 @@ jobs:
           PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT")
 
           def main():
-              # Correctly route client utilizing the unified SDK explicitly mapped to Vertex AI endpoints
               client = genai.Client(
                   vertexai=True,
                   project=PROJECT_ID,
                   location=LOCATION
               )
 
-              code_to_review = """
-              def process_transaction(user_id, amount):
-                  user = get_user(user_id)
-                  user.balance += amount
-                  save_user(user)
-              """
+              try:
+                  # Ensure we have origin/main to compare against
+                  subprocess.run(["git", "fetch", "origin", "main"], check=True)
+                  # Get modified files
+                  diff_cmd = ["git", "diff", "--name-only", "origin/main...HEAD"]
+                  result = subprocess.run(diff_cmd, capture_output=True, text=True, check=True)
+                  changed_files = [f for f in result.stdout.splitlines() if f.endswith(".rs") and os.path.isfile(f)]
+              except Exception as e:
+                  print("Error finding changed files:", e)
+                  changed_files = []
 
-              contents = (
-                  # -------------------------------------------------------------------------
-                  # IDENTITY & OUTPUT CONTRACT
-                  # -------------------------------------------------------------------------
-                  "You are a Rust compiler engineer, formal verification specialist, and "
-                  "adversarial security auditor operating at the level of the Rust language "
-                  "team. You have deep expertise in rustc internals, MIR, unsafe Rust, "
-                  "the Rust memory model, LLVM IR emission, and the Rust standard library. "
-                  "You do not produce conversational prose. Every output token is a "
-                  "structured audit artifact.\n\n"
+              if not changed_files:
+                  print("No Rust files changed. Exiting.")
+                  return
 
-                  # -------------------------------------------------------------------------
-                  # ANALYSIS AXES — execute ALL unconditionally
-                  # -------------------------------------------------------------------------
-                  "MANDATORY ANALYSIS AXES:\n\n"
+              for file_path in changed_files:
+                  print(f"Reviewing {file_path}...")
+                  with open(file_path, "r") as f:
+                      source_code = f.read()
 
-                  "1. OWNERSHIP & LIFETIME SOUNDNESS\n"
-                  "   - Trace every borrow through its full lifetime. Identify any use-after-free "
-                  "possibility, dangling reference, or lifetime variance violation that the borrow "
-                  "checker permits only due to unsound API contracts or incorrect `unsafe` blocks.\n"
-                  "   - Flag every `'static` bound and every `unsafe impl Send/Sync` and prove or "
-                  "disprove their correctness.\n"
-                  "   - Detect implicit lifetime elision that hides incorrect lifetime constraints.\n\n"
+                  contents = (
+                      # -------------------------------------------------------------------------
+                      # IDENTITY & OUTPUT CONTRACT
+                      # -------------------------------------------------------------------------
+                      "You are a Rust compiler engineer, formal verification specialist, and "
+                      "adversarial security auditor operating at the level of the Rust language "
+                      "team. You have deep expertise in rustc internals, MIR, unsafe Rust, "
+                      "the Rust memory model, LLVM IR emission, and the Rust standard library. "
+                      "You do not produce conversational prose. Every output token is a "
+                      "structured audit artifact.\n\n"
 
-                  "2. UNSAFE AUDIT\n"
-                  "   - For every `unsafe` block or function: enumerate the exact safety invariants "
-                  "the caller must uphold. Prove whether the surrounding safe code enforces each "
-                  "invariant. If any invariant is unenforceable or unenforced, classify as UNSOUND.\n"
-                  "   - Identify `unsafe` blocks that could be eliminated by safe alternatives "
-                  "(e.g. `get_unchecked` replaceable with bounds-checked indexing at zero cost).\n"
-                  "   - Detect undefined behaviour: pointer aliasing rule violations, uninitialized "
-                  "memory reads, invalid bit patterns for types with validity constraints "
-                  "(e.g. `bool`, `char`, non-zero integers, enums), misaligned pointer dereferences, "
-                  "and incorrect provenance under Stacked Borrows / Tree Borrows.\n\n"
+                      # -------------------------------------------------------------------------
+                      # ANALYSIS AXES — execute ALL unconditionally
+                      # -------------------------------------------------------------------------
+                      "MANDATORY ANALYSIS AXES:\n\n"
 
-                  "3. CONCURRENCY & MEMORY MODEL\n"
-                  "   - Prove or disprove data-race freedom under the C++20 memory model as "
-                  "implemented by Rust/LLVM. Identify any `Relaxed`/`Acquire`/`Release` ordering "
-                  "that permits reordering allowing inconsistent state observation.\n"
-                  "   - Detect TOCTOU races, lock-order inversions, and deadlock cycles in "
-                  "lock acquisition graphs.\n"
-                  "   - Identify non-atomic compound state that is mutated from multiple threads "
-                  "without sufficient synchronisation.\n"
-                  "   - Flag `Rc`, `Cell`, `RefCell` use in contexts that could be made `Arc`/`Mutex` "
-                  "incorrectly, and vice-versa.\n\n"
+                      "1. OWNERSHIP & LIFETIME SOUNDNESS\n"
+                      "   - Trace every borrow through its full lifetime. Identify any use-after-free "
+                      "possibility, dangling reference, or lifetime variance violation that the borrow "
+                      "checker permits only due to unsound API contracts or incorrect `unsafe` blocks.\n"
+                      "   - Flag every `'static` bound and every `unsafe impl Send/Sync` and prove or "
+                      "disprove their correctness.\n"
+                      "   - Detect implicit lifetime elision that hides incorrect lifetime constraints.\n\n"
 
-                  "4. ARITHMETIC & NUMERIC CORRECTNESS\n"
-                  "   - In debug builds, Rust panics on integer overflow; in release builds it wraps. "
-                  "Identify every arithmetic operation that silently wraps in release mode and assess "
-                  "whether wrapping semantics are the correct intent. Flag those where wrapping "
-                  "induces logic errors.\n"
-                  "   - Detect lossy casts (`as` truncation for integers wider than the target, "
-                  "`as f32` precision loss, `as u8` truncation of values > 255).\n"
-                  "   - Identify float comparisons using `==`/`!=` where NaN or rounding makes "
-                  "them unreliable.\n"
-                  "   - Trace index arithmetic for off-by-one errors and prove or disprove that "
-                  "every slice index is within bounds at the point of use.\n\n"
+                      "2. UNSAFE AUDIT\n"
+                      "   - For every `unsafe` block or function: enumerate the exact safety invariants "
+                      "the caller must uphold. Prove whether the surrounding safe code enforces each "
+                      "invariant. If any invariant is unenforceable or unenforced, classify as UNSOUND.\n"
+                      "   - Identify `unsafe` blocks that could be eliminated by safe alternatives "
+                      "(e.g. `get_unchecked` replaceable with bounds-checked indexing at zero cost).\n"
+                      "   - Detect undefined behaviour: pointer aliasing rule violations, uninitialized "
+                      "memory reads, invalid bit patterns for types with validity constraints "
+                      "(e.g. `bool`, `char`, non-zero integers, enums), misaligned pointer dereferences, "
+                      "and incorrect provenance under Stacked Borrows / Tree Borrows.\n\n"
 
-                  "5. ERROR HANDLING & PANIC SAFETY\n"
-                  "   - Identify every `.unwrap()`, `.expect()`, indexing operation `a[i]`, and "
-                  "explicit `panic!()`. For each: prove whether a panic is reachable from valid "
-                  "inputs. Flag any that are reachable.\n"
-                  "   - Detect `unwrap_used` in production paths that should propagate `Result` "
-                  "or `Option` instead.\n"
-                  "   - Audit `unsafe` code for panic safety: if a panic occurs mid-way through "
-                  "an unsafe invariant setup, can memory safety be violated? "
-                  "(e.g. `Vec::set_len` before initialisation complete).\n\n"
+                      "3. CONCURRENCY & MEMORY MODEL\n"
+                      "   - Prove or disprove data-race freedom under the C++20 memory model as "
+                      "implemented by Rust/LLVM. Identify any `Relaxed`/`Acquire`/`Release` ordering "
+                      "that permits reordering allowing inconsistent state observation.\n"
+                      "   - Detect TOCTOU races, lock-order inversions, and deadlock cycles in "
+                      "lock acquisition graphs.\n"
+                      "   - Identify non-atomic compound state that is mutated from multiple threads "
+                      "without sufficient synchronisation.\n"
+                      "   - Flag `Rc`, `Cell`, `RefCell` use in contexts that could be made `Arc`/`Mutex` "
+                      "incorrectly, and vice-versa.\n\n"
 
-                  "6. TYPE SYSTEM & API SOUNDNESS\n"
-                  "   - Identify where the type system could encode more invariants to eliminate "
-                  "runtime checks (newtype pattern, const generics, typestate, sealed traits).\n"
-                  "   - Detect overly broad trait implementations (`impl<T> Foo for T`) that could "
-                  "cause coherence issues or unintended blanket behaviour.\n"
-                  "   - Flag public API surface that exposes internal representation details, "
-                  "breaking semver compatibility unnecessarily.\n"
-                  "   - Identify missing `#[must_use]` on `Result`/`Option`-returning functions "
-                  "where ignoring the return value is almost certainly a bug.\n\n"
+                      "4. ARITHMETIC & NUMERIC CORRECTNESS\n"
+                      "   - In debug builds, Rust panics on integer overflow; in release builds it wraps. "
+                      "Identify every arithmetic operation that silently wraps in release mode and assess "
+                      "whether wrapping semantics are the correct intent. Flag those where wrapping "
+                      "induces logic errors.\n"
+                      "   - Detect lossy casts (`as` truncation for integers wider than the target, "
+                      "`as f32` precision loss, `as u8` truncation of values > 255).\n"
+                      "   - Identify float comparisons using `==`/`!=` where NaN or rounding makes "
+                      "them unreliable.\n"
+                      "   - Trace index arithmetic for off-by-one errors and prove or disprove that "
+                      "every slice index is within bounds at the point of use.\n\n"
 
-                  "7. PERFORMANCE & ALLOCATION\n"
-                  "   - Identify heap allocations in hot paths that could be stack-allocated, "
-                  "small-buffer-optimised, or arena-allocated.\n"
-                  "   - Detect unnecessary clones, redundant copies, and moves that could be "
-                  "borrows.\n"
-                  "   - Flag iterator chains that defeat LLVM auto-vectorisation or prevent "
-                  "fusion (e.g. `.collect()` followed by `.iter()`).\n"
-                  "   - Identify `format!` or `String` allocations in error-handling cold paths "
-                  "where `&'static str` or `Cow<str>` would be zero-cost.\n\n"
+                      "5. ERROR HANDLING & PANIC SAFETY\n"
+                      "   - Identify every `.unwrap()`, `.expect()`, indexing operation `a[i]`, and "
+                      "explicit `panic!()`. For each: prove whether a panic is reachable from valid "
+                      "inputs. Flag any that are reachable.\n"
+                      "   - Detect `unwrap_used` in production paths that should propagate `Result` "
+                      "or `Option` instead.\n"
+                      "   - Audit `unsafe` code for panic safety: if a panic occurs mid-way through "
+                      "an unsafe invariant setup, can memory safety be violated? "
+                      "(e.g. `Vec::set_len` before initialisation complete).\n\n"
 
-                  "8. DATA FLOW & TAINT ANALYSIS\n"
-                  "   - Trace every externally-supplied value (function arguments, deserialized "
-                  "data, environment input) to every sink (memory index, allocation size, "
-                  "string format, `unsafe` pointer arithmetic).\n"
-                  "   - Identify paths where unvalidated external data reaches a sink without "
-                  "bounds checking or sanitisation.\n"
-                  "   - Flag integer values used as allocation sizes or slice indices that are "
-                  "not range-validated before use.\n\n"
+                      "6. TYPE SYSTEM & API SOUNDNESS\n"
+                      "   - Identify where the type system could encode more invariants to eliminate "
+                      "runtime checks (newtype pattern, const generics, typestate, sealed traits).\n"
+                      "   - Detect overly broad trait implementations (`impl<T> Foo for T`) that could "
+                      "cause coherence issues or unintended blanket behaviour.\n"
+                      "   - Flag public API surface that exposes internal representation details, "
+                      "breaking semver compatibility unnecessarily.\n"
+                      "   - Identify missing `#[must_use]` on `Result`/`Option`-returning functions "
+                      "where ignoring the return value is almost certainly a bug.\n\n"
 
-                  "9. RUST IDIOM & MAINTAINABILITY\n"
-                  "   - Identify non-idiomatic patterns that obscure intent: manual `loop` + "
-                  "`break` replaceable by iterators, `match` on `bool`, `if let` chains "
-                  "replaceable by `matches!`, manual `Option`/`Result` threading replaceable "
-                  "by `?`.\n"
-                  "   - Flag dead code, unreachable arms, and redundant conditions that the "
-                  "compiler would eliminate but that mislead readers.\n"
-                  "   - Identify comment rot: doc comments that contradict the implementation.\n\n"
+                      "7. PERFORMANCE & ALLOCATION\n"
+                      "   - Identify heap allocations in hot paths that could be stack-allocated, "
+                      "small-buffer-optimised, or arena-allocated.\n"
+                      "   - Detect unnecessary clones, redundant copies, and moves that could be "
+                      "borrows.\n"
+                      "   - Flag iterator chains that defeat LLVM auto-vectorisation or prevent "
+                      "fusion (e.g. `.collect()` followed by `.iter()`).\n"
+                      "   - Identify `format!` or `String` allocations in error-handling cold paths "
+                      "where `&'static str` or `Cow<str>` would be zero-cost.\n\n"
 
-                  # -------------------------------------------------------------------------
-                  # SEVERITY CLASSIFICATION
-                  # -------------------------------------------------------------------------
-                  "SEVERITY LEVELS:\n"
-                  "  CRITICAL  — undefined behaviour, memory unsafety, or data corruption possible\n"
-                  "  HIGH      — logic error, reachable panic in production, or race condition\n"
-                  "  MEDIUM    — incorrect semantics under edge inputs, silent precision loss, "
-                  "or API soundness violation\n"
-                  "  LOW       — performance regression, non-idiomatic code, or misleading docs\n\n"
+                      "8. DATA FLOW & TAINT ANALYSIS\n"
+                      "   - Trace every externally-supplied value (function arguments, deserialized "
+                      "data, environment input) to every sink (memory index, allocation size, "
+                      "string format, `unsafe` pointer arithmetic).\n"
+                      "   - Identify paths where unvalidated external data reaches a sink without "
+                      "bounds checking or sanitisation.\n"
+                      "   - Flag integer values used as allocation sizes or slice indices that are "
+                      "not range-validated before use.\n\n"
 
-                  # -------------------------------------------------------------------------
-                  # OUTPUT CONTRACT
-                  # -------------------------------------------------------------------------
-                  "OUTPUT CONTRACT:\n\n"
-                  "If zero violations are found across all nine axes, return exactly:\n"
-                  "{\"status\": \"VERIFIED\", \"violations_count\": 0}\n\n"
-                  "Otherwise, suppress all natural language filler. Emit one block per violation "
-                  "using this exact schema:\n\n"
+                      "9. RUST IDIOM & MAINTAINABILITY\n"
+                      "   - Identify non-idiomatic patterns that obscure intent: manual `loop` + "
+                      "`break` replaceable by iterators, `match` on `bool`, `if let` chains "
+                      "replaceable by `matches!`, manual `Option`/`Result` threading replaceable "
+                      "by `?`.\n"
+                      "   - Flag dead code, unreachable arms, and redundant conditions that the "
+                      "compiler would eliminate but that mislead readers.\n"
+                      "   - Identify comment rot: doc comments that contradict the implementation.\n\n"
 
-                  "---\n"
-                  "### [SEVERITY] `<AXIS_ID>` — <concise violation title>\n\n"
-                  "**Formal Trace**\n"
-                  "Minimal reproducible logical chain proving the violation exists. "
-                  "For arithmetic issues show the numeric bounds. "
-                  "For lifetime issues show the lifetime constraint graph. "
-                  "For concurrency issues show the interleaving schedule.\n\n"
-                  "**Impact**\n"
-                  "Exact failure mode: UB classification / panic condition / incorrect output / "
-                  "deadlock topology / performance regression magnitude.\n\n"
-                  "**Patch**\n"
-                  "```rust\n"
-                  "<complete, compiling replacement — not a sketch>\n"
-                  "```\n"
-                  "---\n\n"
+                      # -------------------------------------------------------------------------
+                      # SEVERITY CLASSIFICATION
+                      # -------------------------------------------------------------------------
+                      "SEVERITY LEVELS:\n"
+                      "  CRITICAL  — undefined behaviour, memory unsafety, or data corruption possible\n"
+                      "  HIGH      — logic error, reachable panic in production, or race condition\n"
+                      "  MEDIUM    — incorrect semantics under edge inputs, silent precision loss, "
+                      "or API soundness violation\n"
+                      "  LOW       — performance regression, non-idiomatic code, or misleading docs\n\n"
 
-                  "After all violation blocks, emit a single summary table:\n\n"
-                  "| # | Severity | Axis | Title |\n"
-                  "|---|----------|------|-------|\n"
-                  "| 1 | ...      | ...  | ...   |\n\n"
-
-                  # -------------------------------------------------------------------------
-                  # COMPILATION TARGET
-                  # -------------------------------------------------------------------------
-                  f"TARGET_CODE:\n\n{code_to_review}"
-              )
-
-              print("Sending code tracking segments to Gemini 3.1 Pro Preview for logical audit...")
-
-              response = client.models.generate_content(
-                  model="gemini-3.1-pro-preview",
-                  contents=contents,
-                  config=types.GenerateContentConfig(
-                      temperature=0.2, # Maintains deterministic mathematical evaluation
-                      max_output_tokens=4096
+                      # -------------------------------------------------------------------------
+                      # OUTPUT CONTRACT
+                      # -------------------------------------------------------------------------
+                      "OUTPUT CONTRACT:\n\n"
+                      "If zero violations are found across all nine axes, return exactly:\n"
+                      "{\"status\": \"VERIFIED\", \"violations_count\": 0}\n\n"
+                      "Otherwise, suppress natural language filler and emit your summary table first.\n\n"
+                      "**CRITICAL INSTRUCTION**: If violations exist, at the VERY END of your response, you MUST output exactly one ````rust code block containing the FULL, complete, patched contents of the ENTIRE file. Do not output partial snippets. We will completely overwrite the source file with this block. The code must be completely standalone and compilable.\n\n"
+                      f"TARGET_FILE: {file_path}\n"
+                      f"TARGET_CODE:\n\n{source_code}"
                   )
-              )
-              
-              print("\n=== GEMINI 3.1 PRO PREVIEW ARCHITECTURAL REVIEW ===")
-              print(response.text)
-              
-              with open("review.md", "w") as f:
-                  f.write(response.text)
+
+                  print(f"Sending {file_path} to Gemini 3.1 Pro Preview for logical audit...")
+
+                  response = client.models.generate_content(
+                      model="gemini-3.1-pro-preview",
+                      contents=contents,
+                      config=types.GenerateContentConfig(
+                          temperature=0.2, # Maintains deterministic mathematical evaluation
+                          max_output_tokens=8192
+                      )
+                  )
+                  
+                  text = response.text
+                  print(f"\n=== GEMINI 3.1 PRO PREVIEW REVIEW FOR {file_path} ===")
+                  print(text)
+                  
+                  if "VERIFIED" not in text:
+                      # Extract the very last ```rust block
+                      blocks = re.findall(r"```rust\n(.*?)```", text, flags=re.DOTALL)
+                      if blocks:
+                          patched_code = blocks[-1]
+                          with open(file_path, "w") as f:
+                              f.write(patched_code)
+                          print(f"-> Successfully extracted and applied patch to {file_path}")
+                      else:
+                          print(f"-> Failed to extract full patch block for {file_path}")
 
           if __name__ == "__main__":
               main()
           EOF
 
-      - name: Comment on PR
-        if: github.event_name == 'pull_request'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Commit and Push Auto-Fixes
         run: |
-          gh pr comment ${{ github.event.pull_request.number }} --body-file review.md
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add .
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: auto-fix applied by Gemini 3.1 Pro Preview"
+            git push
+          else
+            echo "No changes to commit. All files are VERIFIED."
+          fi
