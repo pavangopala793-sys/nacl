@@ -99,7 +99,7 @@ jobs:
             gh pr view $PR_NUMBER --json comments --jq '.comments[].body' > pr_comments.txt || true
           fi
 
-      - name: Run Graph-Directed Prover Agent
+      - name: Run Graph-Directed Sovereign Agent
         env:
           GOOGLE_CLOUD_PROJECT: 'gen-lang-client-0066887146'
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -113,7 +113,10 @@ jobs:
           RESPONSE_SCHEMA = {
               "type": "OBJECT",
               "properties": {
-                  "audit_report": {"type": "STRING"},
+                  "audit_report": {
+                      "type": "STRING",
+                      "description": "A detailed, step-by-step internal monologue verifying that EVERY human comment and EVERY compiler error has been addressed."
+                  },
                   "mutations": {
                       "type": "ARRAY",
                       "items": {
@@ -158,23 +161,35 @@ jobs:
               
               errors = []
               failing_files = set()
+              
+              # V11.1: Extreme Log Compressor for Rustc JSON
               if os.path.exists("diagnostics.json"):
                   with open("diagnostics.json", "r") as f:
                       for line in f:
                           if '"level":"error"' in line:
                               try:
-                                  err = json.loads(line)
-                                  errors.append(err)
-                                  if "message" in err and "spans" in err["message"]:
-                                      for span in err["message"]["spans"]: failing_files.add(span.get("file_name"))
-                              except:
-                                  pass # Ignore non-JSON lines printed by cargo
+                                  raw_err = json.loads(line)
+                                  msg = raw_err.get("message", {})
+                                  primary_spans = [
+                                      f"{s.get('file_name')}:{s.get('line_start')}" 
+                                      for s in msg.get("spans", []) if s.get("is_primary")
+                                  ]
+                                  compressed_err = {
+                                      "code": msg.get("code", {}).get("code", "UNKNOWN") if msg.get("code") else "E_UNKNOWN",
+                                      "message": msg.get("message", "Unknown compilation error"),
+                                      "location": primary_spans[0] if primary_spans else "Unknown location"
+                                  }
+                                  errors.append(compressed_err)
+                                  if primary_spans:
+                                      failing_files.add(primary_spans[0].split(":")[0])
+                              except Exception:
+                                  pass
               
               if os.path.exists("test.log"):
                   with open("test.log", "r") as f:
                       test_log = f.read()
                       if "FAILED" in test_log or "panicked" in test_log:
-                          errors.append({"type": "test_failure", "log": test_log[-10000:]})
+                          errors.append({"type": "test_failure", "log": test_log[-5000:]}) # Capped to save tokens
                           failing_files.update(set(re.findall(r"-->\s+(.+?\.rs):", test_log)))
               
               human_comments = ""
@@ -183,6 +198,7 @@ jobs:
               
               if not errors and not human_comments: sys.exit(1)
 
+              # Graph-Directed RAG Execution
               dependency_files = resolve_graph_dependencies(failing_files)
               context_payload = "=== FAILING TARGET FILES ===\n"
               for fp in failing_files:
@@ -212,7 +228,7 @@ jobs:
                   {feedback_context}
                   
                   === COMPILER/TEST ERRORS ===
-                  {json.dumps(errors)[:20000]}
+                  {json.dumps(errors)}
                   """
                   
                   response = client.models.generate_content(
