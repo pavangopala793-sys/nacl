@@ -233,8 +233,11 @@ jobs:
                       "OUTPUT CONTRACT:\n\n"
                       "If zero violations are found across all nine axes, return exactly:\n"
                       "{\"status\": \"VERIFIED\", \"violations_count\": 0}\n\n"
-                      "Otherwise, suppress natural language filler and emit your summary table first.\n\n"
-                      "**CRITICAL INSTRUCTION**: If violations exist, at the VERY END of your response, you MUST output exactly one ````rust code block containing the FULL, complete, patched contents of the ENTIRE file. Do not output partial snippets. We will completely overwrite the source file with this block. The code must be completely standalone and compilable.\n\n"
+                      "Otherwise, to preserve output tokens, DO NOT emit your summary table or reasoning. "
+                      "You MUST immediately output exactly one ````rust code block containing the FULL, "
+                      "complete, patched contents of the ENTIRE file. Do not output partial snippets. "
+                      "We will completely overwrite the source file with this block. The code must be "
+                      "completely standalone and compilable.\n\n"
                       f"TARGET_FILE: {file_path}\n"
                       f"TARGET_CODE:\n\n{source_code}"
                   )
