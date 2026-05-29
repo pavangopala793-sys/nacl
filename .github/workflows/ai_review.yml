@@ -245,10 +245,12 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add .
+          # Only add tracked files (like .rs files modified by Python) to avoid committing gha-creds
+          git add -u
           if ! git diff --staged --quiet; then
             git commit -m "chore: auto-fix applied by Gemini 3.1 Pro Preview"
-            git push
+            # Push to the correct branch reference depending on whether it's a PR or direct push
+            git push origin HEAD:${{ github.head_ref || github.ref_name }}
           else
             echo "No changes to commit. All files are VERIFIED."
           fi
