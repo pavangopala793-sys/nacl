@@ -1,68 +1,94 @@
-name: UAC - User Acceptance Crypt
 
+name: UAC - User Acceptance Crypt
 
 on:
   push:
     branches: [ main, staging ]
   pull_request:
-
+    branches: [ main ]
 
 permissions:
   contents: read
-
 
 jobs:
   user_acceptance_check:
     name: Verify Invariants & User Acceptance Criteria
     runs-on: ubuntu-latest
 
-
     steps:
       - name: Checkout Source Control
-        uses: actions/checkout@v4 # v4.2.2
-
+        uses: actions/checkout@v4
 
       - name: Initialize Stable Compiler Frame
-        uses: dtolnay/rust-toolchain@stable # stable
+        uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
-
+          components: clippy, rustfmt
 
       - name: Stateful Cargo Optimization Cache
-        uses: swatinem/rust-cache@v2 # v2.7.3
+        uses: swatinem/rust-cache@v2
 
+      - name: ⚙️ Verify Code Style & Formatting
+        run: cargo fmt --all -- --check
 
       - name: 📂 [GRAV-001] Assert Clean Workspace DAG Compilation
         run: cargo build --workspace --all-targets --locked
 
-
-      - name: 🧪 [GRAV-003, GRAV-004, GRAV-005] Execute Core Cryptographic Test Suite
-        run: cargo test --workspace --locked
-
-
-      - name: 🚀 [GRAV-002] E2E Simulation - Verify CLI Idempotency Guard
+      - name: 🛡️ [SAFETY] Enforce Hard Memory Invariants via Static Analysis
         run: |
-          rm -f schema.infra schema.lineage.json
-          echo "Executing initial workspace generation pass..."
-          cargo run --bin gravitas-cli -- init
+          # 🚨 ZERO-PANIC BOUNDARY: If any unwrap, expect, or array index is found, the build fails.
+          cargo clippy --workspace --all-targets --locked -- \
+            -D warnings \
+            -D clippy::indexing_slicing \
+            -D clippy::unwrap_used \
+            -D clippy::expect_used \
+            -D clippy::panic \
+            -A clippy::needless_return
 
-          echo "Executing secondary initialization to force conflict..."
-          # The command MUST fail with a non-zero exit status.
-          # We invert the result using '!' to ensure the pipeline proceeds ONLY if the CLI safely blocks the overwrite.
-          if ! cargo run --bin gravitas-cli -- init > err.log 2>&1; then
-            echo "CLI successfully blocked duplicate initialization."
+      - name: 🧪 [GRAV-003 to GRAV-007] Execute Unified Workspace Test Suite
+        run: cargo test --workspace --all-targets --locked
+
+      - name: ⏱️ [PERF-003] Enforce L1 Cache Locality & Execution Velocity
+        run: |
+          # Verifies that Data-Oriented Design constraints hold (AstNode <= 32 bytes)
+          cargo bench --workspace --all-targets
+
+      - name: Initialize Nightly Compiler (For libFuzzer)
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: 🦠 [SECURITY] Bounded libFuzzer Chaos Attack
+        run: |
+          # Proves mathematical resilience against adversarial memory payloads (GRAV-007)
+          cargo +nightly install cargo-fuzz
+          
+          # Executes a 60-second bit-flipping chaos attack against the AST Parser. 
+          # If it crashes, OOMs, or hangs, the PR is rejected.
+          cargo +nightly fuzz run fuzz_ast_parser -- -max_total_time=60
+
+      - name: 🚀 [GRAV-002] E2E Simulation - Sandboxed Idempotency Guard Verification
+        run: |
+          # Provision a completely isolated execution layer to prevent source-root contamination
+          mkdir -p target/e2e_sandbox
+          cd target/e2e_sandbox
+          
+          echo "Executing initial sandboxed workspace generation pass..."
+          ../../target/debug/gravitas-cli init
+          
+          echo "Executing secondary initialization to assert conflict trap..."
+          if ! ../../target/debug/gravitas-cli init 2> err.log; then
+            echo "CLI successfully intercepted and blocked duplicate initialization."
             cat err.log
-            # ASSERTION CHECK: Verify the CLI reported that workspace files already exist or a conflict was detected.
-            # NOTE TO DEVELOPERS: If you adjust the error text returned by gravitas-cli init,
-            # please ensure this check is kept in sync (e.g., checking for "exist", "conflict", or "present").
-            grep -i -E -q "exist|conflict|present" err.log
+            grep -q "Error: Workspace files already exist" err.log
           else
-            echo "CRITICAL SAFETY FAILURE: CLI permitted non-forced workspace overwrite."
+            echo "CRITICAL UAC ENFORCEMENT FAILURE: CLI permitted unforced workspace layout overwrite."
             exit 1
           fi
 
-      - name: 🚀 [GRAV-002] E2E Simulation - Verify Force Overwrite Flag
+      - name: 🚀 [GRAV-002] E2E Simulation - Sandboxed Force Overwrite Verification
         run: |
-          echo "Attempting forced initialization override..."
-          cargo run --bin gravitas-cli -- init --force
-          echo "Forced overwrite completed successfully."
+          cd target/e2e_sandbox
+          echo "Attempting forced initialization override inside sandbox..."
+          ../../target/debug/gravitas-cli init --force
+          echo "Forced overwrite completed successfully. Strict UAC standards satisfied."
+
+
+
