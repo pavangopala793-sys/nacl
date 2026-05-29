@@ -29,11 +29,13 @@ jobs:
       - name: Run Deterministic Diagnostics
         id: ci-runner
         run: |
-          # V9: Capture strict JSON compiler outputs, immune to string-injection
-          cargo clippy --workspace --message-format=json > diagnostics.json 2>/dev/null || true
-          cargo test --workspace --message-format=json >> diagnostics.json 2>/dev/null || true
-          if grep -q '"reason":"compiler-message","message":{"level":"error"' diagnostics.json || \
-             grep -q '"event":"failed"' diagnostics.json; then
+          > diagnostics.json
+          # Capture clippy warnings elevated to errors
+          cargo clippy --workspace --message-format=json -- -D warnings >> diagnostics.json 2>/dev/null || clippy_failed=1
+          # Capture test output. On stable, tests output plain text. We capture it to a separate log.
+          cargo test --workspace > test.log 2>&1 || test_failed=1
+          
+          if [ "$clippy_failed" = "1" ] || [ "$test_failed" = "1" ]; then
             echo "failed=true" >> "$GITHUB_OUTPUT"
           else
             echo "failed=false" >> "$GITHUB_OUTPUT"
@@ -42,7 +44,9 @@ jobs:
         if: steps.ci-runner.outputs.failed == 'true'
         with:
           name: diag-json
-          path: diagnostics.json
+          path: |
+            diagnostics.json
+            test.log
           retention-days: 1
 
   ai-remediation:
@@ -80,7 +84,6 @@ jobs:
           from google import genai
           from google.genai import types
 
-          # V9: Strict JSON Schema Definition for deterministic AST mutations
           RESPONSE_SCHEMA = {
               "type": "OBJECT",
               "properties": {
@@ -102,10 +105,21 @@ jobs:
           def main():
               client = genai.Client(vertexai=True, project=os.environ["GOOGLE_CLOUD_PROJECT"], location="global")
               
-              with open("diagnostics.json", "r") as f:
-                  errors = [json.loads(line) for line in f if '"level":"error"' in line or '"event":"failed"' in line]
+              errors = []
+              if os.path.exists("diagnostics.json"):
+                  with open("diagnostics.json", "r") as f:
+                      errors.extend([json.loads(line) for line in f if '"level":"error"' in line])
               
-              if not errors: sys.exit(1)
+              test_log = ""
+              if os.path.exists("test.log"):
+                  with open("test.log", "r") as f:
+                      test_log = f.read()
+                      if "FAILED" in test_log or "panicked" in test_log:
+                          errors.append({"type": "test_failure", "log": test_log[-10000:]})
+              
+              if not errors: 
+                  print("No strictly parsed errors found.")
+                  sys.exit(1)
               
               prompt = f"Resolve these compiler and test failures. Output strict JSON.\nERRORS:\n{json.dumps(errors)[:20000]}"
               
