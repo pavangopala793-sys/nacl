@@ -1,0 +1,341 @@
+#![allow(clippy::cast_possible_truncation)]
+#![allow(clippy::arithmetic_side_effects)]
+#![allow(clippy::must_use_candidate)]
+#![allow(dead_code)]
+
+use crate::compiler::tokenizer::{Token, TokenKind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub start: u32,
+    pub end: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeId(pub u32);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AstNode<'a> {
+    Literal { value: &'a str, span: Span },
+    Identifier { name: &'a str, span: Span },
+    BinaryOp { left: NodeId, operator: u8, right: NodeId, span: Span },
+}
+
+const _: () = assert!(
+    std::mem::size_of::<AstNode>() <= 32,
+    "AstNode exceeded 32 bytes. CPU cache locality compromised."
+);
+
+#[derive(Debug, Default)]
+pub struct AstArena<'a> {
+    nodes: Vec<AstNode<'a>>,
+}
+
+impl<'a> AstArena<'a> {
+    pub fn new(capacity: usize) -> Self {
+        Self { nodes: Vec::with_capacity(capacity) }
+    }
+
+    pub fn push(&mut self, node: AstNode<'a>) -> Result<NodeId, ParseError> {
+        let id = u32::try_from(self.nodes.len()).map_err(|_| ParseError::ArenaExhausted)?;
+        self.nodes.push(node);
+        Ok(NodeId(id))
+    }
+
+    pub fn get(&self, id: NodeId) -> Option<&AstNode<'a>> {
+        self.nodes.get(id.0 as usize)
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ParseError {
+    UnexpectedEOF,
+    UnexpectedToken { expected: TokenKind, found: TokenKind, span: Span },
+    InvalidSyntax { message: String, span: Span },
+    RecursionLimitExceeded(Span),
+    TooManyErrors,
+    ArenaExhausted,
+}
+
+#[derive(Debug)]
+pub struct ParseResult<'a> {
+    pub arena: AstArena<'a>,
+    pub root_nodes: Vec<NodeId>,
+    pub errors: Vec<ParseError>,
+}
+
+const MAX_PARSE_DEPTH: u16 = 128;
+const MAX_ERRORS: usize = 100;
+
+pub struct Parser<'a, I: Iterator<Item = Token<'a>>> {
+    tokens: std::iter::Peekable<I>,
+    pub arena: AstArena<'a>,
+    pub errors: Vec<ParseError>,
+}
+
+impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
+    pub fn new(tokens: I, estimated_tokens: usize) -> Self {
+        Self {
+            tokens: tokens.peekable(),
+            arena: AstArena::new(estimated_tokens / 2),
+            errors: Vec::new(),
+        }
+    }
+
+    fn advance(&mut self) -> Result<Token<'a>, ParseError> {
+        self.tokens.next().ok_or(ParseError::UnexpectedEOF)
+    }
+
+    fn expect(&mut self, expected: TokenKind) -> Result<Token<'a>, ParseError> {
+        let token = self.advance()?;
+        if token.kind == expected {
+            Ok(token)
+        } else {
+            Err(ParseError::UnexpectedToken {
+                expected,
+                found: token.kind,
+                span: Span { start: token.start_pos as u32, end: token.end_pos as u32 },
+            })
+        }
+    }
+
+    pub fn push_error(&mut self, error: ParseError) -> bool {
+        if self.errors.len() >= MAX_ERRORS {
+            if self.errors.len() == MAX_ERRORS {
+                self.errors.push(ParseError::TooManyErrors);
+            }
+            return true;
+        }
+        self.errors.push(error);
+        false
+    }
+
+    pub fn synchronize(&mut self) {
+        while let Some(token) = self.tokens.peek() {
+            if token.kind == TokenKind::Semicolon {
+                self.tokens.next();
+                break;
+            }
+            self.tokens.next();
+        }
+    }
+
+    pub fn finish(self, root_nodes: Vec<NodeId>) -> ParseResult<'a> {
+        ParseResult { arena: self.arena, root_nodes, errors: self.errors }
+    }
+
+    pub fn parse_expression(&mut self, binding_power: u8) -> Result<NodeId, ParseError> {
+        self.parse_expr_internal(binding_power, 0)
+    }
+
+    fn parse_expr_internal(&mut self, binding_power: u8, depth: u16) -> Result<NodeId, ParseError> {
+        if depth > MAX_PARSE_DEPTH {
+            let span = self.tokens.peek().map_or(Span { start: 0, end: 0 }, |t| Span {
+                start: t.start_pos as u32,
+                end: t.end_pos as u32,
+            });
+            return Err(ParseError::RecursionLimitExceeded(span));
+        }
+
+        let mut left = self.parse_prefix(depth)?;
+
+        while let Some(token) = self.tokens.peek() {
+            let next_bp = Self::infix_binding_power(token.kind);
+            if binding_power >= next_bp {
+                break;
+            }
+            left = self.parse_infix(left, next_bp, depth + 1)?;
+        }
+
+        Ok(left)
+    }
+
+    fn infix_binding_power(kind: TokenKind) -> u8 {
+        match kind {
+            TokenKind::Plus | TokenKind::Minus => 10,
+            TokenKind::Star | TokenKind::Slash | TokenKind::Percent => 20,
+            _ => 0,
+        }
+    }
+
+    fn parse_prefix(&mut self, depth: u16) -> Result<NodeId, ParseError> {
+        if depth > MAX_PARSE_DEPTH {
+            return Err(ParseError::RecursionLimitExceeded(Span { start: 0, end: 0 }));
+        }
+
+        let token = self.advance()?;
+        let span = Span { start: token.start_pos as u32, end: token.end_pos as u32 };
+
+        match token.kind {
+            TokenKind::Identifier => {
+                self.arena.push(AstNode::Identifier { name: token.lexeme, span })
+            }
+            TokenKind::NumericLiteral | TokenKind::StringLiteral => {
+                self.arena.push(AstNode::Literal { value: token.lexeme, span })
+            }
+            _ => Err(ParseError::InvalidSyntax {
+                message: "Expected identifier or literal".to_string(),
+                span,
+            }),
+        }
+    }
+
+    fn parse_infix(&mut self, left: NodeId, _bp: u8, depth: u16) -> Result<NodeId, ParseError> {
+        if depth > MAX_PARSE_DEPTH {
+            return Err(ParseError::RecursionLimitExceeded(Span { start: 0, end: 0 }));
+        }
+
+        let token = self.advance()?;
+        let operator = match token.kind {
+            TokenKind::Plus => 1,
+            TokenKind::Star => 2,
+            TokenKind::Minus => 3,
+            TokenKind::Slash => 4,
+            TokenKind::Percent => 5,
+            _ => 0,
+        };
+
+        let right = self.parse_expr_internal(Self::infix_binding_power(token.kind), depth)?;
+        let right_node = self.arena.get(right).ok_or(ParseError::UnexpectedEOF)?;
+        let right_span = match right_node {
+            AstNode::Literal { span, .. }
+            | AstNode::Identifier { span, .. }
+            | AstNode::BinaryOp { span, .. } => *span,
+        };
+
+        let left_node = self.arena.get(left).ok_or(ParseError::UnexpectedEOF)?;
+        let left_span = match left_node {
+            AstNode::Literal { span, .. }
+            | AstNode::Identifier { span, .. }
+            | AstNode::BinaryOp { span, .. } => *span,
+        };
+
+        let span = Span { start: left_span.start, end: right_span.end };
+
+        self.arena.push(AstNode::BinaryOp { left, operator, right, span })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::panic)]
+    use super::*;
+
+    #[test]
+    fn test_topology() {
+        let tokens = vec![
+            Token {
+                kind: TokenKind::Identifier,
+                lexeme: "a",
+                start_pos: 0,
+                end_pos: 1,
+                line: 1,
+                col: 1,
+            },
+            Token { kind: TokenKind::Plus, lexeme: "+", start_pos: 2, end_pos: 3, line: 1, col: 3 },
+            Token {
+                kind: TokenKind::Identifier,
+                lexeme: "b",
+                start_pos: 4,
+                end_pos: 5,
+                line: 1,
+                col: 5,
+            },
+            Token { kind: TokenKind::Star, lexeme: "*", start_pos: 6, end_pos: 7, line: 1, col: 7 },
+            Token {
+                kind: TokenKind::Identifier,
+                lexeme: "c",
+                start_pos: 8,
+                end_pos: 9,
+                line: 1,
+                col: 9,
+            },
+        ];
+
+        let mut parser = Parser::new(tokens.into_iter(), 5);
+        let root = parser.parse_expression(0).unwrap();
+
+        let result = parser.finish(vec![root]);
+
+        assert_eq!(result.arena.nodes.len(), 5);
+        let root_node = result.arena.get(root).unwrap();
+
+        if let AstNode::BinaryOp { left: _, operator, right, span: _ } = root_node {
+            assert_eq!(*operator, 1); // Plus
+
+            let right_node = result.arena.get(*right).unwrap();
+            if let AstNode::BinaryOp {
+                left: _inner_left,
+                operator: inner_op,
+                right: _inner_right,
+                ..
+            } = right_node
+            {
+                assert_eq!(*inner_op, 2); // Star
+            } else {
+                panic!("Expected binary op on right");
+            }
+        } else {
+            panic!("Expected binary op");
+        }
+    }
+
+    #[test]
+    fn test_errors() {
+        // Unexpected token
+        let tokens = vec![Token {
+            kind: TokenKind::Plus,
+            lexeme: "+",
+            start_pos: 0,
+            end_pos: 1,
+            line: 1,
+            col: 1,
+        }];
+        let mut parser = Parser::new(tokens.into_iter(), 5);
+        let err = parser.parse_expression(0).unwrap_err();
+        assert!(matches!(err, ParseError::InvalidSyntax { .. }));
+
+        let tokens2 = vec![
+            Token {
+                kind: TokenKind::Identifier,
+                lexeme: "a",
+                start_pos: 0,
+                end_pos: 1,
+                line: 1,
+                col: 1,
+            },
+            Token { kind: TokenKind::Plus, lexeme: "+", start_pos: 2, end_pos: 3, line: 1, col: 3 },
+        ];
+        let mut parser2 = Parser::new(tokens2.into_iter(), 5);
+        let err2 = parser2.parse_expression(0).unwrap_err();
+        assert!(matches!(err2, ParseError::UnexpectedEOF));
+
+        // Depth limit
+        let mut parser3 = Parser::new(std::iter::empty(), 5);
+        let err3 = parser3.parse_expr_internal(0, 1000).unwrap_err();
+        assert!(matches!(err3, ParseError::RecursionLimitExceeded(_)));
+
+        // expect() and push_error()
+        let mut parser4 = Parser::new(
+            vec![Token {
+                kind: TokenKind::Plus,
+                lexeme: "+",
+                start_pos: 0,
+                end_pos: 1,
+                line: 1,
+                col: 1,
+            }]
+            .into_iter(),
+            5,
+        );
+        assert!(parser4.expect(TokenKind::Identifier).is_err());
+
+        for _ in 0..101 {
+            parser4.push_error(ParseError::UnexpectedEOF);
+        }
+        assert_eq!(parser4.errors.last().unwrap(), &ParseError::TooManyErrors);
+
+        parser4.synchronize();
+    }
+}

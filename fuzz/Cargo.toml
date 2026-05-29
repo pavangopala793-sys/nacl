@@ -4,6 +4,9 @@ version = "0.0.0"
 publish = false
 edition = "2021"
 
+[package.metadata]
+cargo-fuzz = true
+
 [dependencies]
 libfuzzer-sys = "0.4"
 gravitas-engine = { path = "../crates/gravitas-engine" }
@@ -17,5 +20,11 @@ serde_json = "1.0"
 [[bin]]
 name = "parse_infra_target"
 path = "fuzz_targets/parse_infra_target.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_ast_parser"
+path = "fuzz_targets/fuzz_ast_parser.rs"
 test = false
 doc = false
