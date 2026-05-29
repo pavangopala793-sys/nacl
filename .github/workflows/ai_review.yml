@@ -74,10 +74,11 @@ jobs:
           python-version: '3.11'
       - run: pip install google-genai
 
-      - name: Run Formal Prover Agent
+      - name: Run Collaborative Prover Agent
         env:
           GOOGLE_CLOUD_PROJECT: ${{ vars.GCP_PROJECT_ID }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
         run: |
           python << 'EOF'
           import os, json, subprocess, sys
@@ -102,68 +103,130 @@ jobs:
               }
           }
 
+          def post_comment(body):
+              pr = os.environ.get("PR_NUMBER")
+              if pr:
+                  subprocess.run(["gh", "pr", "comment", pr, "--body", body], env=os.environ)
+
           def main():
               client = genai.Client(vertexai=True, project=os.environ["GOOGLE_CLOUD_PROJECT"], location="global")
               
-              errors = []
+              original_errors = []
               if os.path.exists("diagnostics.json"):
                   with open("diagnostics.json", "r") as f:
-                      errors.extend([json.loads(line) for line in f if '"level":"error"' in line])
+                      original_errors.extend([json.loads(line) for line in f if '"level":"error"' in line])
               
               test_log = ""
               if os.path.exists("test.log"):
                   with open("test.log", "r") as f:
                       test_log = f.read()
                       if "FAILED" in test_log or "panicked" in test_log:
-                          errors.append({"type": "test_failure", "log": test_log[-10000:]})
+                          original_errors.append({"type": "test_failure", "log": test_log[-10000:]})
               
-              if not errors: 
-                  print("No strictly parsed errors found.")
+              human_comments = ""
+              if os.path.exists("pr_comments.txt"):
+                  with open("pr_comments.txt", "r") as f:
+                      human_comments = f.read().strip()
+              
+              if not original_errors and not human_comments: 
                   sys.exit(1)
-              
-              prompt = f"Resolve these compiler and test failures. Output strict JSON.\nERRORS:\n{json.dumps(errors)[:20000]}"
-              
-              response = client.models.generate_content(
-                  model="gemini-3.1-pro-preview",
-                  contents=prompt,
-                  config=types.GenerateContentConfig(
-                      temperature=0.0,
-                      response_mime_type="application/json",
-                      response_schema=RESPONSE_SCHEMA
+
+              MAX_RETRIES = 1
+              attempt = 0
+              current_errors = json.dumps(original_errors)[:20000]
+              feedback_context = ""
+
+              while attempt <= MAX_RETRIES:
+                  prompt = f"""
+                  Resolve the following compiler failures, test failures, and address any human PR comments.
+                  Output your structural changes in strict JSON.
+                  
+                  HUMAN PR COMMENTS:
+                  {human_comments if human_comments else "None"}
+                  
+                  {feedback_context}
+                  
+                  CURRENT COMPILER/TEST ERRORS:
+                  {current_errors}
+                  """
+                  
+                  response = client.models.generate_content(
+                      model="gemini-3.1-pro-preview",
+                      contents=prompt,
+                      config=types.GenerateContentConfig(
+                          temperature=0.0,
+                          response_mime_type="application/json",
+                          response_schema=RESPONSE_SCHEMA
+                      )
                   )
-              )
-              
-              try:
-                  mutations = json.loads(response.text).get("mutations", [])
-              except:
-                  sys.exit(1)
-
-              modified_files = set()
-              for mut in mutations:
-                  path, start, end, code = mut["file_path"], mut["start_line"], mut["end_line"], mut["replacement_code"]
-                  if not os.path.exists(path): continue
                   
-                  with open(path, "r") as f: lines = f.readlines()
-                  
-                  # V9: Exact array-slice replacement. Zero regex/git-apply fragility.
-                  lines[start-1:end] = [code + "\n"]
-                  
-                  with open(path, "w") as f: f.writelines(lines)
-                  modified_files.add(path)
+                  try:
+                      mutations = json.loads(response.text).get("mutations", [])
+                  except:
+                      if attempt == MAX_RETRIES:
+                          post_comment("🤖 **Prover Alert:** I failed to generate a mathematically sound JSON patch after all retries. Manual intervention required.")
+                          sys.exit(1)
+                      attempt += 1
+                      continue
 
-              if not modified_files: sys.exit(1)
+                  modified_files = set()
+                  file_mutations = {}
+                  for mut in mutations:
+                      path = mut["file_path"]
+                      if path not in file_mutations: file_mutations[path] = []
+                      file_mutations[path].append(mut)
 
-              # V9: Soundness AND Correctness Proof.
-              print("Proving AST and Logic constraints...")
-              proof_clippy = subprocess.run(["cargo", "clippy", "--workspace", "--", "-D", "warnings"], capture_output=True)
-              proof_test = subprocess.run(["cargo", "test", "--workspace"], capture_output=True)
-              
-              if proof_clippy.returncode != 0 or proof_test.returncode != 0:
-                  print("Prover failed. AI generated invalid logic or warnings.")
-                  for f in modified_files: subprocess.run(["git", "checkout", "--", f])
-                  if os.environ.get("PR_NUMBER"):
-                      subprocess.run(["gh", "pr", "comment", os.environ["PR_NUMBER"], "--body", "🤖 **Prover Alert:** I attempted a structural fix, but it violated the test or lint invariants. Reverting."])
-                  sys.exit(1)
+                  for path, muts in file_mutations.items():
+                      if not os.path.exists(path): continue
+                      with open(path, "r") as f: lines = f.readlines()
+                      
+                      # Reversing sort to prevent offset drift during multi-line modifications
+                      muts.sort(key=lambda x: x["start_line"], reverse=True)
+                      for mut in muts:
+                          start, end, code = mut["start_line"], mut["end_line"], mut["replacement_code"]
+                          if start < 1 or end > len(lines) or start > end: continue
+                          
+                          replacement_lines = [c + "\n" for c in code.split("\n")]
+                          if not code.endswith("\n"): replacement_lines[-1] = replacement_lines[-1].rstrip("\n") + "\n"
+                          lines[start-1:end] = replacement_lines
+                          modified_files.add(path)
+                      
+                      if path in modified_files:
+                          with open(path, "w") as f: f.writelines(lines)
+
+                  if not modified_files:
+                      if attempt == MAX_RETRIES: sys.exit(1)
+                      attempt += 1
+                      continue
+
+                  # The Pre-Flight Proof
+                  print(f"Attempt {attempt + 1}: Proving AST and Logic constraints...")
+                  proof_clippy = subprocess.run(["cargo", "clippy", "--workspace", "--", "-D", "warnings"], capture_output=True, text=True)
+                  proof_test = subprocess.run(["cargo", "test", "--workspace"], capture_output=True, text=True)
+                  
+                  if proof_clippy.returncode != 0 or proof_test.returncode != 0:
+                      print(f"Prover failed on attempt {attempt + 1}.")
+                      
+                      # 1. Revert local changes immediately
+                      for f in modified_files: subprocess.run(["git", "checkout", "--", f])
+                      
+                      # 2. Extract the exact reason for failure
+                      failure_reason = proof_clippy.stderr[-1500:] if proof_clippy.returncode != 0 else proof_test.stdout[-1500:]
+                      
+                      if attempt < MAX_RETRIES:
+                          # Inject the failure back into the context for the next iteration
+                          feedback_context = f"WARNING: Your previous attempt failed compilation with the following error. You must correct your approach:\n```rust\n{failure_reason}\n```\n"
+                          current_errors = "" # Clear original errors to focus on the new breakage
+                          attempt += 1
+                      else:
+                          # 3. Post the final autopsy report if out of retries
+                          report = f"🤖 **Prover Alert: Manual Intervention Required.**\n\nI attempted to resolve the PR comments and quality gates across multiple iterations, but my internal proofs consistently failed. No commits were made.\n\n**Final Failing Constraint:**\n```rust\n{failure_reason}\n```"
+                          post_comment(report)
+                          sys.exit(1)
+                  else:
+                      # THE COMMIT (Success Path)
+                      post_comment("🤖 **Prover Success:** I have successfully addressed the PR comments and resolved all quality gates. Committing verified proofs now.")
+                      sys.exit(0)
 
           if __name__ == "__main__":
               main()
