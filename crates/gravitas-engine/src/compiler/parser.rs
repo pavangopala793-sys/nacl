@@ -280,4 +280,62 @@ mod tests {
             panic!("Expected binary op");
         }
     }
+
+    #[test]
+    fn test_errors() {
+        // Unexpected token
+        let tokens = vec![Token {
+            kind: TokenKind::Plus,
+            lexeme: "+",
+            start_pos: 0,
+            end_pos: 1,
+            line: 1,
+            col: 1,
+        }];
+        let mut parser = Parser::new(tokens.into_iter(), 5);
+        let err = parser.parse_expression(0).unwrap_err();
+        assert!(matches!(err, ParseError::InvalidSyntax { .. }));
+
+        let tokens2 = vec![
+            Token {
+                kind: TokenKind::Identifier,
+                lexeme: "a",
+                start_pos: 0,
+                end_pos: 1,
+                line: 1,
+                col: 1,
+            },
+            Token { kind: TokenKind::Plus, lexeme: "+", start_pos: 2, end_pos: 3, line: 1, col: 3 },
+        ];
+        let mut parser2 = Parser::new(tokens2.into_iter(), 5);
+        let err2 = parser2.parse_expression(0).unwrap_err();
+        assert!(matches!(err2, ParseError::UnexpectedEOF));
+
+        // Depth limit
+        let mut parser3 = Parser::new(std::iter::empty(), 5);
+        let err3 = parser3.parse_expr_internal(0, 1000).unwrap_err();
+        assert!(matches!(err3, ParseError::RecursionLimitExceeded(_)));
+
+        // expect() and push_error()
+        let mut parser4 = Parser::new(
+            vec![Token {
+                kind: TokenKind::Plus,
+                lexeme: "+",
+                start_pos: 0,
+                end_pos: 1,
+                line: 1,
+                col: 1,
+            }]
+            .into_iter(),
+            5,
+        );
+        assert!(parser4.expect(TokenKind::Identifier).is_err());
+
+        for _ in 0..101 {
+            parser4.push_error(ParseError::UnexpectedEOF);
+        }
+        assert_eq!(parser4.errors.last().unwrap(), &ParseError::TooManyErrors);
+
+        parser4.synchronize();
+    }
 }
