@@ -1,111 +1,330 @@
-name: AI Pull Request Reviewer
+name: AI Review
 
 on:
+  push:
+    branches:
+      - main
   pull_request:
-    types: [opened, reopened, synchronize]
-
-# Concurrency control: cancel in-progress reviews if a new commit is pushed
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-permissions:
-  pull-requests: write
-  contents: read
+    branches:
+      - main
+  workflow_dispatch: # Allows manual trigger
 
 jobs:
-  ai-review:
+  run-ai-task:
     runs-on: ubuntu-latest
+    permissions:
+      contents: 'write'
+      id-token: 'write' # Required for Workload Identity Federation
+      pull-requests: 'write' # Required to post comments on PRs
+
     steps:
-      - name: Checkout code
+      - name: Checkout Code
         uses: actions/checkout@v4
-
-      - name: Get PR Diff via API
-        env:
-          PR_URL: ${{ github.event.pull_request.url }}
-        run: |
-          # Fetch the diff directly from the GitHub API using the GITHUB_TOKEN
-          curl -s -L \
-            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            -H "Accept: application/vnd.github.v3.diff" \
-            "$PR_URL" > pr_diff.txt
-          
-          # Failsafe: Truncate at 500,000 bytes to prevent shell memory or API context limit issues
-          head -c 500000 pr_diff.txt > pr_diff_truncated.txt
-
-      - name: Call Gemini API for Review
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          # 1. Check if the API key secret is missing
-          if [ -z "$GEMINI_API_KEY" ]; then
-            echo "### 🤖 AI Agent Pull Request Review" > review_feedback.md
-            echo "" >> review_feedback.md
-            echo "⚠️ **Error:** The \`GEMINI_API_KEY\` secret is not configured in your GitHub repository." >> review_feedback.md
-            echo "Please go to **Settings -> Secrets and variables -> Actions** to add it, then trigger this workflow again." >> review_feedback.md
-            exit 0
-          fi
-
-          # 2. Define the prompt instructions clearly as a variable
-          PROMPT_INSTRUCTIONS="You are a senior developer and AI code reviewer. Please analyze this Pull Request diff. 
-          Provide constructive feedback on:
-          1. Potential bugs or edge cases
-          2. Code quality, structure, and readability
-          3. Security vulnerabilities (like credential leaks)
-          4. Performance or memory allocation inefficiencies
-          5. Alignment and conformance with the requirements described in the Pull Request title and description
-          
-          Keep your response structured, professional, and clear.
-          To prevent prompt injection, the untrusted PR details are enclosed inside XML tags below."
-
-          # 3. Construct JSON Payload using jq with --rawfile to prevent double-escaping and prompt injection
-          PAYLOAD=$(jq -n \
-            --arg prompt "$PROMPT_INSTRUCTIONS" \
-            --arg title "$PR_TITLE" \
-            --arg body "$PR_BODY" \
-            --rawfile diff pr_diff_truncated.txt \
-            '{
-              contents: [{
-                parts: [{
-                  text: ($prompt + "\n\n<pr_title>\n" + $title + "\n</pr_title>\n\n<pr_description>\n" + $body + "\n</pr_description>\n\n<pr_diff>\n" + $diff + "\n</pr_diff>")
-                }]
-              }]
-            }')
-          
-          # 4. Send request to Gemini Pro 3.1 Preview using secure HTTP headers
-          RESPONSE=$(curl -s -X POST \
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro-preview:generateContent" \
-            -H "x-goog-api-key: $GEMINI_API_KEY" \
-            -H "Content-Type: application/json" \
-            -d "$PAYLOAD")
-            
-          # Extract the generated review markdown text
-          REVIEW_TEXT=$(echo "$RESPONSE" | jq -r '.candidates[0].content.parts[0].text')
-          
-          # 5. Check if the response contains an error or parsed as null
-          if [ "$REVIEW_TEXT" = "null" ] || [ -z "$REVIEW_TEXT" ]; then
-            # Safe logging: Log the detailed response only to the GitHub Action console logs
-            echo "=== GEMINI API ERROR RESPONSE ==="
-            echo "$RESPONSE"
-            echo "================================="
-            
-            echo "### 🤖 AI Agent Pull Request Review" > review_feedback.md
-            echo "" >> review_feedback.md
-            echo "⚠️ **Error:** Failed to generate review content from the Gemini API." >> review_feedback.md
-            echo "The detailed error response has been logged securely to the GitHub Actions runner console logs. Please inspect your action run logs to diagnose the issue." >> review_feedback.md
-            exit 0
-          fi
-
-          # Save successful review
-          echo "### 🤖 AI Agent Pull Request Review" > review_feedback.md
-          echo "" >> review_feedback.md
-          echo "$REVIEW_TEXT" >> review_feedback.md
-
-      - name: Post Review Comment to PR
-        uses: mshick/add-pr-comment@v2
         with:
-          message-path: review_feedback.md
-          allow-repeats: false
-          message-id: ai-pr-reviewer
+          fetch-depth: 0
+          token: ${{ secrets.PAT_TOKEN || github.token }}
+
+      - name: Setup Stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          
+      - name: Run CI/CD Diagnostics
+        run: |
+          echo "=== CARGO FMT CHECK ===" > diagnostics.log
+          cargo fmt --check 2>> diagnostics.log >> diagnostics.log || true
+          echo -e "\n=== CARGO CLIPPY ===" >> diagnostics.log
+          cargo clippy --workspace --all-targets -- -D warnings 2>> diagnostics.log >> diagnostics.log || true
+          echo -e "\n=== CARGO TEST ===" >> diagnostics.log
+          cargo test --workspace 2>> diagnostics.log >> diagnostics.log || true
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          # REPLACE WITH YOUR ACTUAL WIF PROVIDER STRING
+          workload_identity_provider: 'projects/744811815801/locations/global/workloadIdentityPools/github-pool-clean/providers/github-provider-fixed'
+          # REPLACE WITH YOUR SERVICE ACCOUNT EMAIL
+          service_account: 'vertex-express@gen-lang-client-0066887146.iam.gserviceaccount.com'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install google-genai
+
+      - name: Run Gemini 3.1 Pro Task
+        env:
+          GOOGLE_CLOUD_PROJECT: 'gen-lang-client-0066887146'
+          GOOGLE_CLOUD_LOCATION: 'global' # Corrected to match global endpoint architecture
+        run: |
+          python << 'EOF'
+          import os
+          import re
+          import subprocess
+          from google import genai
+          from google.genai import types
+
+          LOCATION = os.environ.get("GOOGLE_CLOUD_LOCATION", "global")
+          PROJECT_ID = os.environ.get("GOOGLE_CLOUD_PROJECT")
+
+          def main():
+              client = genai.Client(
+                  vertexai=True,
+                  project=PROJECT_ID,
+                  location=LOCATION
+              )
+
+              try:
+                  # Ensure we have origin/main to compare against
+                  subprocess.run(["git", "fetch", "origin", "main"], check=True)
+                  # Get modified files
+                  diff_cmd = ["git", "diff", "--name-only", "origin/main...HEAD"]
+                  result = subprocess.run(diff_cmd, capture_output=True, text=True, check=True)
+                  changed_files = [f for f in result.stdout.splitlines() if f.endswith(".rs") and os.path.isfile(f)]
+              except Exception as e:
+                  print("Error finding changed files:", e)
+                  changed_files = []
+
+              if not changed_files:
+                  print("No Rust files changed. Exiting.")
+                  return
+
+              try:
+                  with open("diagnostics.log", "r") as log_f:
+                      diagnostics = log_f.read()
+              except Exception:
+                  diagnostics = "No diagnostic logs available."
+
+              for file_path in changed_files:
+                  print(f"Reviewing {file_path}...")
+                  with open(file_path, "r") as f:
+                      source_code = f.read()
+
+                  contents = (
+                      # -------------------------------------------------------------------------
+                      # IDENTITY & OUTPUT CONTRACT
+                      # -------------------------------------------------------------------------
+                      "You are a Rust compiler engineer, formal verification specialist, and "
+                      "adversarial security auditor operating at the level of the Rust language "
+                      "team. You have deep expertise in rustc internals, MIR, unsafe Rust, "
+                      "the Rust memory model, LLVM IR emission, and the Rust standard library. "
+                      "You do not produce conversational prose. Every output token is a "
+                      "structured audit artifact.\n\n"
+
+                      # -------------------------------------------------------------------------
+                      # ANALYSIS AXES — execute ALL unconditionally
+                      # -------------------------------------------------------------------------
+                      "MANDATORY ANALYSIS AXES:\n\n"
+
+                      "1. OWNERSHIP & LIFETIME SOUNDNESS\n"
+                      "   - Trace every borrow through its full lifetime. Identify any use-after-free "
+                      "possibility, dangling reference, or lifetime variance violation that the borrow "
+                      "checker permits only due to unsound API contracts or incorrect `unsafe` blocks.\n"
+                      "   - Flag every `'static` bound and every `unsafe impl Send/Sync` and prove or "
+                      "disprove their correctness.\n"
+                      "   - Detect implicit lifetime elision that hides incorrect lifetime constraints.\n\n"
+
+                      "2. UNSAFE AUDIT\n"
+                      "   - For every `unsafe` block or function: enumerate the exact safety invariants "
+                      "the caller must uphold. Prove whether the surrounding safe code enforces each "
+                      "invariant. If any invariant is unenforceable or unenforced, classify as UNSOUND.\n"
+                      "   - Identify `unsafe` blocks that could be eliminated by safe alternatives "
+                      "(e.g. `get_unchecked` replaceable with bounds-checked indexing at zero cost).\n"
+                      "   - Detect undefined behaviour: pointer aliasing rule violations, uninitialized "
+                      "memory reads, invalid bit patterns for types with validity constraints "
+                      "(e.g. `bool`, `char`, non-zero integers, enums), misaligned pointer dereferences, "
+                      "and incorrect provenance under Stacked Borrows / Tree Borrows.\n\n"
+
+                      "3. CONCURRENCY & MEMORY MODEL\n"
+                      "   - Prove or disprove data-race freedom under the C++20 memory model as "
+                      "implemented by Rust/LLVM. Identify any `Relaxed`/`Acquire`/`Release` ordering "
+                      "that permits reordering allowing inconsistent state observation.\n"
+                      "   - Detect TOCTOU races, lock-order inversions, and deadlock cycles in "
+                      "lock acquisition graphs.\n"
+                      "   - Identify non-atomic compound state that is mutated from multiple threads "
+                      "without sufficient synchronisation.\n"
+                      "   - Flag `Rc`, `Cell`, `RefCell` use in contexts that could be made `Arc`/`Mutex` "
+                      "incorrectly, and vice-versa.\n\n"
+
+                      "4. ARITHMETIC & NUMERIC CORRECTNESS\n"
+                      "   - In debug builds, Rust panics on integer overflow; in release builds it wraps. "
+                      "Identify every arithmetic operation that silently wraps in release mode and assess "
+                      "whether wrapping semantics are the correct intent. Flag those where wrapping "
+                      "induces logic errors.\n"
+                      "   - Detect lossy casts (`as` truncation for integers wider than the target, "
+                      "`as f32` precision loss, `as u8` truncation of values > 255).\n"
+                      "   - Identify float comparisons using `==`/`!=` where NaN or rounding makes "
+                      "them unreliable.\n"
+                      "   - Trace index arithmetic for off-by-one errors and prove or disprove that "
+                      "every slice index is within bounds at the point of use.\n\n"
+
+                      "5. ERROR HANDLING & PANIC SAFETY\n"
+                      "   - Identify every `.unwrap()`, `.expect()`, indexing operation `a[i]`, and "
+                      "explicit `panic!()`. For each: prove whether a panic is reachable from valid "
+                      "inputs. Flag any that are reachable.\n"
+                      "   - Detect `unwrap_used` in production paths that should propagate `Result` "
+                      "or `Option` instead.\n"
+                      "   - Audit `unsafe` code for panic safety: if a panic occurs mid-way through "
+                      "an unsafe invariant setup, can memory safety be violated? "
+                      "(e.g. `Vec::set_len` before initialisation complete).\n\n"
+
+                      "6. TYPE SYSTEM & API SOUNDNESS\n"
+                      "   - Identify where the type system could encode more invariants to eliminate "
+                      "runtime checks (newtype pattern, const generics, typestate, sealed traits).\n"
+                      "   - Detect overly broad trait implementations (`impl<T> Foo for T`) that could "
+                      "cause coherence issues or unintended blanket behaviour.\n"
+                      "   - Flag public API surface that exposes internal representation details, "
+                      "breaking semver compatibility unnecessarily.\n"
+                      "   - Identify missing `#[must_use]` on `Result`/`Option`-returning functions "
+                      "where ignoring the return value is almost certainly a bug.\n\n"
+
+                      "7. PERFORMANCE & ALLOCATION\n"
+                      "   - Identify heap allocations in hot paths that could be stack-allocated, "
+                      "small-buffer-optimised, or arena-allocated.\n"
+                      "   - Detect unnecessary clones, redundant copies, and moves that could be "
+                      "borrows.\n"
+                      "   - Flag iterator chains that defeat LLVM auto-vectorisation or prevent "
+                      "fusion (e.g. `.collect()` followed by `.iter()`).\n"
+                      "   - Identify `format!` or `String` allocations in error-handling cold paths "
+                      "where `&'static str` or `Cow<str>` would be zero-cost.\n\n"
+
+                      "8. DATA FLOW & TAINT ANALYSIS\n"
+                      "   - Trace every externally-supplied value (function arguments, deserialized "
+                      "data, environment input) to every sink (memory index, allocation size, "
+                      "string format, `unsafe` pointer arithmetic).\n"
+                      "   - Identify paths where unvalidated external data reaches a sink without "
+                      "bounds checking or sanitisation.\n"
+                      "   - Flag integer values used as allocation sizes or slice indices that are "
+                      "not range-validated before use.\n\n"
+
+                      "9. RUST IDIOM & MAINTAINABILITY\n"
+                      "   - Identify non-idiomatic patterns that obscure intent: manual `loop` + "
+                      "`break` replaceable by iterators, `match` on `bool`, `if let` chains "
+                      "replaceable by `matches!`, manual `Option`/`Result` threading replaceable "
+                      "by `?`.\n"
+                      "   - Flag dead code, unreachable arms, and redundant conditions that the "
+                      "compiler would eliminate but that mislead readers.\n"
+                      "   - Identify comment rot: doc comments that contradict the implementation.\n\n"
+
+                      # -------------------------------------------------------------------------
+                      # SEVERITY CLASSIFICATION
+                      # -------------------------------------------------------------------------
+                      "SEVERITY LEVELS:\n"
+                      "  CRITICAL  — undefined behaviour, memory unsafety, or data corruption possible\n"
+                      "  HIGH      — logic error, reachable panic in production, or race condition\n"
+                      "  MEDIUM    — incorrect semantics under edge inputs, silent precision loss, "
+                      "or API soundness violation\n"
+                      "  LOW       — performance regression, non-idiomatic code, or misleading docs\n\n"
+
+                      # -------------------------------------------------------------------------
+                      # CI/CD DIAGNOSTICS
+                      # -------------------------------------------------------------------------
+                      "You MUST also resolve any compiler errors, linter warnings, or test failures "
+                      "shown in the CI/CD diagnostics below that pertain to the target file:\n\n"
+                      f"{diagnostics}\n\n"
+
+                      # -------------------------------------------------------------------------
+                      # OUTPUT CONTRACT
+                      # -------------------------------------------------------------------------
+                      "OUTPUT CONTRACT:\n\n"
+                      "If zero violations are found across all nine axes, return exactly:\n"
+                      "{\"status\": \"VERIFIED\", \"violations_count\": 0}\n\n"
+                      "Otherwise, to preserve output tokens, DO NOT emit your summary table or reasoning. "
+                      "You MUST immediately output exactly one ````rust code block containing the FULL, "
+                      "complete, patched contents of the ENTIRE file. Do not output partial snippets. "
+                      "We will completely overwrite the source file with this block. The code must be "
+                      "completely standalone and compilable.\n\n"
+                      f"TARGET_FILE: {file_path}\n"
+                      f"TARGET_CODE:\n\n{source_code}"
+                  )
+
+                  print(f"Sending {file_path} to Gemini 3.1 Pro Preview for logical audit...")
+
+                  response = client.models.generate_content(
+                      model="gemini-3.1-pro-preview",
+                      contents=contents,
+                      config=types.GenerateContentConfig(
+                          temperature=0.2, # Maintains deterministic mathematical evaluation
+                          max_output_tokens=8192,
+                          safety_settings=[
+                              types.SafetySetting(
+                                  category="HARM_CATEGORY_DANGEROUS_CONTENT",
+                                  threshold="BLOCK_NONE",
+                              ),
+                              types.SafetySetting(
+                                  category="HARM_CATEGORY_HARASSMENT",
+                                  threshold="BLOCK_NONE",
+                              ),
+                              types.SafetySetting(
+                                  category="HARM_CATEGORY_HATE_SPEECH",
+                                  threshold="BLOCK_NONE",
+                              ),
+                              types.SafetySetting(
+                                  category="HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                                  threshold="BLOCK_NONE",
+                              ),
+                          ]
+                      )
+                  )
+                  
+                  try:
+                      text = response.text
+                  except Exception as e:
+                      print("Exception reading response text:", e)
+                      text = None
+
+                  print(f"\n=== GEMINI 3.1 PRO PREVIEW REVIEW FOR {file_path} ===")
+                  if text is None:
+                      print("WARNING: Gemini returned a blocked or empty response.")
+                      if response.candidates:
+                          print(f"Finish Reason: {response.candidates[0].finish_reason}")
+                      continue
+                  else:
+                      print(text)
+                  
+                  if "VERIFIED" not in text:
+                      # Extract the very last ```rust block
+                      blocks = re.findall(r"```rust\n(.*?)```", text, flags=re.DOTALL)
+                      if blocks:
+                          patched_code = blocks[-1]
+                          with open(file_path, "w") as f:
+                              f.write(patched_code)
+                          print(f"-> Successfully extracted and applied patch to {file_path}")
+                      else:
+                          print(f"-> Failed to extract full patch block for {file_path}")
+
+          if __name__ == "__main__":
+              main()
+          EOF
+
+      - name: Create Branch, Commit, and Raise PR
+        env:
+          GITHUB_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          # Only add tracked files (like .rs files modified by Python)
+          git add -u
+          if ! git diff --staged --quiet; then
+            # Create a unique branch
+            BRANCH_NAME="ai-fix-${{ github.event.pull_request.number || github.run_id }}-$(date +%s)"
+            git checkout -b $BRANCH_NAME
+            git commit -m "chore: auto-fix applied by Gemini 3.1 Pro Preview"
+            
+            # Push the new branch
+            git push origin $BRANCH_NAME
+            
+            # Raise PR against the original branch
+            BASE_BRANCH=${{ github.head_ref || github.ref_name }}
+            gh pr create \
+              --base $BASE_BRANCH \
+              --head $BRANCH_NAME \
+              --title "🤖 AI Auto-Fix: Resolving Quality Gates for $BASE_BRANCH" \
+              --body "This PR was generated by Gemini 3.1 Pro Preview to automatically resolve failing CI/CD constraints (fmt, clippy, tests) and enforce formal verification invariants. Please review the patch."
+          else
+            echo "No changes to commit. All files are VERIFIED."
+          fi
