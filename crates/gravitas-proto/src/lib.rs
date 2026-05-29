@@ -1,5 +1,8 @@
 // gravitas-proto: Shared gRPC/Protobuf definitions for external runtime coordination.
 
+pub const GRAVITAS_PROTO_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[must_use]
 pub fn version() -> &'static str {
-    "1.0.0"
+    GRAVITAS_PROTO_VERSION
 }
