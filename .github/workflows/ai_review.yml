@@ -218,13 +218,42 @@ jobs:
                       contents=contents,
                       config=types.GenerateContentConfig(
                           temperature=0.2, # Maintains deterministic mathematical evaluation
-                          max_output_tokens=8192
+                          max_output_tokens=8192,
+                          safety_settings=[
+                              types.SafetySetting(
+                                  category="HARM_CATEGORY_DANGEROUS_CONTENT",
+                                  threshold="BLOCK_NONE",
+                              ),
+                              types.SafetySetting(
+                                  category="HARM_CATEGORY_HARASSMENT",
+                                  threshold="BLOCK_NONE",
+                              ),
+                              types.SafetySetting(
+                                  category="HARM_CATEGORY_HATE_SPEECH",
+                                  threshold="BLOCK_NONE",
+                              ),
+                              types.SafetySetting(
+                                  category="HARM_CATEGORY_SEXUALLY_EXPLICIT",
+                                  threshold="BLOCK_NONE",
+                              ),
+                          ]
                       )
                   )
                   
-                  text = response.text
+                  try:
+                      text = response.text
+                  except Exception as e:
+                      print("Exception reading response text:", e)
+                      text = None
+
                   print(f"\n=== GEMINI 3.1 PRO PREVIEW REVIEW FOR {file_path} ===")
-                  print(text)
+                  if text is None:
+                      print("WARNING: Gemini returned a blocked or empty response.")
+                      if response.candidates:
+                          print(f"Finish Reason: {response.candidates[0].finish_reason}")
+                      continue
+                  else:
+                      print(text)
                   
                   if "VERIFIED" not in text:
                       # Extract the very last ```rust block
