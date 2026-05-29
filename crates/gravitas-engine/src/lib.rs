@@ -78,6 +78,9 @@ pub struct EmergencyBypassMetadata {
 pub mod error;
 pub mod governance;
 pub mod scheduler;
+pub mod compiler {
+    pub mod tokenizer;
+}
 
 pub fn validate_engine_state(ledger: &LineageLedger) -> Result<(), LedgerError> {
     scheduler::BreakGlassScheduler::verify_temporal_bounds(ledger)?;
@@ -412,7 +415,7 @@ mod tests {
 
     struct MockStorage;
     impl StorageAbstraction for MockStorage {
-        fn query(&self, _query_string: &str) -> Result<String, String> {
+        fn query(&self, _query_string: &str) -> Result<String, gravitas_sal::SalError> {
             Ok("mocked".to_string())
         }
     }
