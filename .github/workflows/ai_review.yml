@@ -155,13 +155,14 @@ jobs:
 
               # V9: Soundness AND Correctness Proof.
               print("Proving AST and Logic constraints...")
-              proof = subprocess.run(["cargo", "test", "--workspace"], capture_output=True)
+              proof_clippy = subprocess.run(["cargo", "clippy", "--workspace", "--", "-D", "warnings"], capture_output=True)
+              proof_test = subprocess.run(["cargo", "test", "--workspace"], capture_output=True)
               
-              if proof.returncode != 0:
-                  print("Prover failed. AI generated invalid logic.")
+              if proof_clippy.returncode != 0 or proof_test.returncode != 0:
+                  print("Prover failed. AI generated invalid logic or warnings.")
                   for f in modified_files: subprocess.run(["git", "checkout", "--", f])
                   if os.environ.get("PR_NUMBER"):
-                      subprocess.run(["gh", "pr", "comment", os.environ["PR_NUMBER"], "--body", "🤖 **Prover Alert:** I attempted a structural fix, but it violated the test invariants. Reverting."])
+                      subprocess.run(["gh", "pr", "comment", os.environ["PR_NUMBER"], "--body", "🤖 **Prover Alert:** I attempted a structural fix, but it violated the test or lint invariants. Reverting."])
                   sys.exit(1)
 
           if __name__ == "__main__":
