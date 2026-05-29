@@ -53,7 +53,7 @@ jobs:
 
           def main():
               vertexai.init(project=PROJECT_ID, location=LOCATION)
-              model = GenerativeModel("gemini-3.1-pro")
+              model = GenerativeModel("gemini-3.1-pro-preview")
 
               # Note: In production, fetch the actual git diff code here
               code_to_review = """
