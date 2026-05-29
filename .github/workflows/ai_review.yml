@@ -74,20 +74,43 @@ jobs:
           python-version: '3.11'
       - run: pip install google-genai
 
-      - name: Run Collaborative Prover Agent
+      - name: Fetch PR Context & Comments
+        id: fetch-context
         env:
-          GOOGLE_CLOUD_PROJECT: 'gen-lang-client-0066887146'
+          GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
+        run: |
+          > pr_comments.txt
+          > pr_diff.txt
+          if [ -n "$PR_NUMBER" ]; then
+            echo "Fetching full PR diff and human review comments for PR #$PR_NUMBER..."
+            
+            # Fetch the actual comments
+            gh pr view $PR_NUMBER --json comments --jq '.comments[].body' > pr_comments.txt || true
+            
+            # Fetch the ENTIRE architectural diff so the AI sees the full scope of changes
+            gh pr diff $PR_NUMBER > pr_diff.txt || true
+          fi
+
+      - name: Run Sovereign Auditor & Prover Agent
+        env:
+          GOOGLE_CLOUD_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           python << 'EOF'
-          import os, json, subprocess, sys
+          import os, json, subprocess, sys, re
           from google import genai
           from google.genai import types
 
+          # V10 UPGRADE: Forcing the AI to conduct an explicit Audit Report before writing code.
           RESPONSE_SCHEMA = {
               "type": "OBJECT",
               "properties": {
+                  "audit_report": {
+                      "type": "STRING",
+                      "description": "A detailed, step-by-step internal monologue verifying that EVERY human comment and EVERY compiler error has been systematically addressed."
+                  },
                   "mutations": {
                       "type": "ARRAY",
                       "items": {
@@ -100,8 +123,13 @@ jobs:
                           }
                       }
                   }
-              }
+              },
+              "required": ["audit_report", "mutations"]
           }
+
+          def clean_ansi(text):
+              ansi_escape = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
+              return ansi_escape.sub('', text)
 
           def post_comment(body):
               pr = os.environ.get("PR_NUMBER")
@@ -127,6 +155,11 @@ jobs:
               if os.path.exists("pr_comments.txt"):
                   with open("pr_comments.txt", "r") as f:
                       human_comments = f.read().strip()
+                      
+              pr_diff = ""
+              if os.path.exists("pr_diff.txt"):
+                  with open("pr_diff.txt", "r") as f:
+                      pr_diff = f.read().strip()
               
               if not original_errors and not human_comments: 
                   sys.exit(1)
@@ -135,18 +168,27 @@ jobs:
               attempt = 0
               current_errors = json.dumps(original_errors)[:20000]
               feedback_context = ""
+              attempt_history = []
 
               while attempt <= MAX_RETRIES:
+                  # V10 UPGRADE: The Prompts now force absolute strictness and provide full PR diff context.
                   prompt = f"""
-                  Resolve the following compiler failures, test failures, and address any human PR comments.
-                  Output your structural changes in strict JSON.
+                  You are a Staff-Level Rust Compiler Engineer and Code Auditor. 
+                  Your job is to perfectly review the human comments and current failures, and issue a structurally sound JSON patch.
                   
-                  HUMAN PR COMMENTS:
+                  REQUIREMENTS:
+                  1. You MUST generate an `audit_report` detailing exactly how you have verified every single human comment.
+                  2. You MUST resolve all compiler and test invariants.
+                  
+                  === FULL PR DIFF CONTEXT ===
+                  {pr_diff[:15000] if pr_diff else "No diff available."}
+                  
+                  === HUMAN PR COMMENTS TO ADDRESS ===
                   {human_comments if human_comments else "None"}
                   
                   {feedback_context}
                   
-                  CURRENT COMPILER/TEST ERRORS:
+                  === CURRENT COMPILER/TEST ERRORS ===
                   {current_errors}
                   """
                   
@@ -161,11 +203,17 @@ jobs:
                   )
                   
                   try:
-                      mutations = json.loads(response.text).get("mutations", [])
+                      payload = json.loads(response.text)
+                      audit_report = payload.get("audit_report", "No report generated.")
+                      mutations = payload.get("mutations", [])
+                      
+                      # Print the AI's internal monologue to the CI logs for observability
+                      print(f"\n--- AI AUDIT REPORT (Attempt {attempt + 1}) ---\n{audit_report}\n---------------------------------------\n")
+                      
                   except:
                       if attempt == MAX_RETRIES:
-                          post_comment("🤖 **Prover Alert:** I failed to generate a mathematically sound JSON patch after all retries. Manual intervention required.")
-                          sys.exit(1)
+                          attempt_history.append(f"**Attempt {attempt + 1}:** Failed to generate a valid JSON payload.")
+                          break
                       attempt += 1
                       continue
 
@@ -180,7 +228,6 @@ jobs:
                       if not os.path.exists(path): continue
                       with open(path, "r") as f: lines = f.readlines()
                       
-                      # Reversing sort to prevent offset drift during multi-line modifications
                       muts.sort(key=lambda x: x["start_line"], reverse=True)
                       for mut in muts:
                           start, end, code = mut["start_line"], mut["end_line"], mut["replacement_code"]
@@ -195,11 +242,12 @@ jobs:
                           with open(path, "w") as f: f.writelines(lines)
 
                   if not modified_files:
-                      if attempt == MAX_RETRIES: sys.exit(1)
+                      if attempt == MAX_RETRIES:
+                          attempt_history.append(f"**Attempt {attempt + 1}:** No valid files were modified.")
+                          break
                       attempt += 1
                       continue
 
-                  # The Pre-Flight Proof
                   print(f"Attempt {attempt + 1}: Proving AST and Logic constraints...")
                   proof_clippy = subprocess.run(["cargo", "clippy", "--workspace", "--", "-D", "warnings"], capture_output=True, text=True)
                   proof_test = subprocess.run(["cargo", "test", "--workspace"], capture_output=True, text=True)
@@ -207,26 +255,38 @@ jobs:
                   if proof_clippy.returncode != 0 or proof_test.returncode != 0:
                       print(f"Prover failed on attempt {attempt + 1}.")
                       
-                      # 1. Revert local changes immediately
                       for f in modified_files: subprocess.run(["git", "checkout", "--", f])
                       
-                      # 2. Extract the exact reason for failure
-                      failure_reason = proof_clippy.stderr[-1500:] if proof_clippy.returncode != 0 else proof_test.stdout[-1500:]
+                      raw_failure = proof_clippy.stderr[-2000:] if proof_clippy.returncode != 0 else proof_test.stdout[-2000:]
+                      clean_failure = clean_ansi(raw_failure)
+                      
+                      attempt_history.append(f"**Attempt {attempt + 1} Failed.** Compiler output:\n```rust\n{clean_failure}\n```")
                       
                       if attempt < MAX_RETRIES:
-                          # Inject the failure back into the context for the next iteration
-                          feedback_context = f"WARNING: Your previous attempt failed compilation with the following error. You must correct your approach:\n```rust\n{failure_reason}\n```\n"
-                          current_errors = "" # Clear original errors to focus on the new breakage
+                          feedback_context = f"WARNING: Your previous attempt failed compilation with the following error:\n```rust\n{clean_failure}\n```\n"
+                          current_errors = ""
                           attempt += 1
                       else:
-                          # 3. Post the final autopsy report if out of retries
-                          report = f"🤖 **Prover Alert: Manual Intervention Required.**\n\nI attempted to resolve the PR comments and quality gates across multiple iterations, but my internal proofs consistently failed. No commits were made.\n\n**Final Failing Constraint:**\n```rust\n{failure_reason}\n```"
-                          post_comment(report)
-                          sys.exit(1)
+                          break
                   else:
-                      # THE COMMIT (Success Path)
-                      post_comment("🤖 **Prover Success:** I have successfully addressed the PR comments and resolved all quality gates. Committing verified proofs now.")
+                      # SUCCESS: Include the AI's Audit Report in the final GitHub Comment
+                      success_msg = f"🤖 **Prover Success:** I have successfully addressed the PR comments and resolved all quality gates.\n\n### 📋 AI Audit Report\n{audit_report}"
+                      post_comment(success_msg)
                       sys.exit(0)
+
+              # FAILURE: Comprehensive Autopsy Report
+              report = "🤖 **Prover Alert: Manual Intervention Required.**\n\n"
+              report += "I attempted to resolve the quality gates and PR comments, but my internal proofs consistently failed. **No commits were made.**\n\n"
+              
+              if human_comments:
+                  report += "### 📝 Original Human Comments\n"
+                  report += f"{human_comments}\n\n"
+                  
+              report += "### 🔍 Autopsy Report (AI Fix Attempts)\n\n"
+              report += "\n\n".join(attempt_history)
+              
+              post_comment(report)
+              sys.exit(1)
 
           if __name__ == "__main__":
               main()
