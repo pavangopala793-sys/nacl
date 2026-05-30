@@ -106,14 +106,20 @@ struct TarjanState {
 }
 
 // Lineage Ledger mapping trait boundary
-pub struct LineageLedger;
-impl LineageLedger {
-    #[must_use]
-    pub fn verify_hash(&self, name: &str, _hash: &str) -> bool {
+pub trait LineageLedger {
+    fn verify_hash(&self, name: &str, hash: &str) -> bool;
+    fn get_table_rename(&self, name: &str) -> Option<String>;
+}
+
+#[cfg(test)]
+pub struct MockLineageLedger;
+
+#[cfg(test)]
+impl LineageLedger for MockLineageLedger {
+    fn verify_hash(&self, name: &str, _hash: &str) -> bool {
         name != "FailHash"
     }
-    #[must_use]
-    pub fn get_table_rename(&self, name: &str) -> Option<String> {
+    fn get_table_rename(&self, name: &str) -> Option<String> {
         if name == "TriggerRename" {
             Some("OldRename".to_string())
         } else {
@@ -125,7 +131,7 @@ impl LineageLedger {
 pub struct GraphDiffer<'a> {
     pub current: &'a SchemaGraph<'a>,
     pub target: &'a SchemaGraph<'a>,
-    pub lineage: &'a LineageLedger,
+    pub lineage: &'a dyn LineageLedger,
 }
 
 impl<'a> GraphDiffer<'a> {
@@ -277,7 +283,7 @@ impl<'a> GraphDiffer<'a> {
                     .map_err(|_| DiffError::StateLookupFailed("Node ID overflow".to_string()))?,
             );
             if !state.indices.contains_key(&node_id) {
-                GraphDiffer::strongconnect(node_id, graph, &mut state)?;
+                GraphDiffer::strongconnect(node_id, graph, &mut state, 0)?;
             }
         }
 
@@ -289,7 +295,12 @@ impl<'a> GraphDiffer<'a> {
         u: SchemaNodeId,
         graph: &'a SchemaGraph<'a>,
         state: &mut TarjanState,
+        depth: u16,
     ) -> Result<(), DiffError> {
+        if depth > 256 {
+            return Err(DiffError::CyclicDeadlockUnresolved);
+        }
+
         state.indices.insert(u, state.index);
         state.lowlinks.insert(u, state.index);
         state.index = state.index.saturating_add(1);
@@ -300,7 +311,7 @@ impl<'a> GraphDiffer<'a> {
             for edge in edges {
                 let v = edge.to_node;
                 if !state.indices.contains_key(&v) {
-                    GraphDiffer::strongconnect(v, graph, state)?;
+                    GraphDiffer::strongconnect(v, graph, state, depth.saturating_add(1))?;
                     let v_lowlink = *state.lowlinks.get(&v).unwrap_or(&u32::MAX);
                     if let Some(u_lowlink) = state.lowlinks.get_mut(&u) {
                         *u_lowlink = std::cmp::min(*u_lowlink, v_lowlink);
@@ -681,7 +692,7 @@ mod tests {
             ],
         };
 
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ = GraphDiffer { current: &graph, target: &graph, lineage: &ledger };
 
         let sccs = differ.detect_and_sort(&graph).unwrap_or_default();
@@ -735,7 +746,7 @@ mod tests {
             ],
         };
 
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ =
             GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
 
@@ -795,7 +806,7 @@ mod tests {
         let target_graph =
             SchemaGraph { nodes: vec![t("SourceTable")], adjacency_list: vec![vec![]] };
 
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ =
             GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
 
@@ -819,7 +830,7 @@ mod tests {
     #[test]
     fn test_diff_columns_and_sort_rename_chain() {
         let graph = SchemaGraph { nodes: vec![], adjacency_list: vec![] };
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ = GraphDiffer { current: &graph, target: &graph, lineage: &ledger };
 
         let chain =
@@ -850,7 +861,7 @@ mod tests {
             ],
         };
 
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ = GraphDiffer { current: &graph, target: &graph, lineage: &ledger };
 
         let plan = differ.compute_plan()?;
@@ -865,7 +876,7 @@ mod tests {
     #[test]
     fn test_sort_rename_chain_complex() {
         let graph = SchemaGraph { nodes: vec![], adjacency_list: vec![] };
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ = GraphDiffer { current: &graph, target: &graph, lineage: &ledger };
 
         let chain = vec![
@@ -905,7 +916,7 @@ mod tests {
                 }],
             ],
         };
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ =
             GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
 
@@ -926,7 +937,7 @@ mod tests {
     #[test]
     fn test_variants_additive_edge_cases() {
         let graph = SchemaGraph { nodes: vec![], adjacency_list: vec![] };
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ = GraphDiffer { current: &graph, target: &graph, lineage: &ledger };
 
         assert!(differ.variants_are_additive(&["A"], &["A", "B", "C"]));
@@ -938,7 +949,7 @@ mod tests {
     fn test_is_node_actually_dropped_hash() {
         let current_graph =
             SchemaGraph { nodes: vec![t("SomeTable")], adjacency_list: vec![vec![]] };
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ =
             GraphDiffer { current: &current_graph, target: &current_graph, lineage: &ledger };
         assert!(!differ.is_node_actually_dropped(SchemaNodeId(0)));
@@ -977,7 +988,7 @@ mod tests {
                 }],
             ],
         };
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ =
             GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
 
@@ -995,7 +1006,7 @@ mod tests {
         let current_graph =
             SchemaGraph { nodes: vec![t("OldRename")], adjacency_list: vec![vec![]] };
         let target_graph = SchemaGraph { nodes: vec![n1], adjacency_list: vec![vec![]] };
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ =
             GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
 
@@ -1015,7 +1026,7 @@ mod tests {
 
         let current_graph = SchemaGraph { nodes: vec![e1_curr], adjacency_list: vec![vec![]] };
         let target_graph = SchemaGraph { nodes: vec![e1_targ], adjacency_list: vec![vec![]] };
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ =
             GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
 
@@ -1031,7 +1042,7 @@ mod tests {
     #[test]
     fn test_sort_rename_chain_cycle() {
         let graph = SchemaGraph { nodes: vec![], adjacency_list: vec![] };
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ = GraphDiffer { current: &graph, target: &graph, lineage: &ledger };
 
         let chain = vec![
@@ -1049,7 +1060,7 @@ mod tests {
         let current_graph =
             SchemaGraph { nodes: vec![t("FailHash")], adjacency_list: vec![vec![]] };
         let target_graph = SchemaGraph { nodes: vec![], adjacency_list: vec![] };
-        let ledger = LineageLedger;
+        let ledger = MockLineageLedger;
         let differ =
             GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
         assert!(differ.is_node_actually_dropped(SchemaNodeId(0)));

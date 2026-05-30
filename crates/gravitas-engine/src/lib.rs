@@ -236,6 +236,17 @@ impl LineageOrchestrator for LineageLedger {
     }
 }
 
+impl crate::compiler::graph::LineageLedger for LineageLedger {
+    fn verify_hash(&self, _name: &str, _hash: &str) -> bool {
+        // Real implementation here
+        true
+    }
+    fn get_table_rename(&self, _name: &str) -> Option<String> {
+        // Real implementation here
+        None
+    }
+}
+
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,
