@@ -28,10 +28,13 @@ jobs:
         uses: swatinem/rust-cache@v2.7.3 # v2.7.3
 
       # 🛡️ Enforce the deny.toml rules against Supply Chain Poisoning
-      - name: 🔒 [SECURITY] Enforce Cryptographic Dependency Graph (cargo-deny)
-        uses: EmbarkStudios/cargo-deny-action@v2.0.4 # v2.0.4
+      - name: Fetch Pre-Compiled Tooling (Zero-Compile Delay)
+        uses: taiki-e/install-action@v2
         with:
-          command: check advisories bans licenses sources
+          tool: cargo-deny
+
+      - name: 🔒 [SECURITY] Enforce Cryptographic Dependency Graph (cargo-deny)
+        run: cargo deny check advisories bans licenses sources
 
       - name: ⚙️ Verify Code Style & Formatting
         run: cargo fmt --all -- --check
