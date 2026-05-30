@@ -8,7 +8,6 @@ pub struct SchemaNodeId(pub u32);
 #[derive(Debug, Clone)]
 pub enum EdgeType<'a> {
     ForeignKey { constraint_name: &'a str, is_cyclic: bool },
-    // 🛡️ FIX 2: Track exactly which column depends on the Enum
     TypeDependency { column_name: &'a str },
     ViewDependency,
 }
@@ -128,14 +127,16 @@ impl<'a> GraphDiffer<'a> {
     pub fn compute_plan(&self) -> Result<ExecutionPlan<'a>, DiffError> {
         let mut plan = ExecutionPlan::default();
 
-        let mut reverse_topo_sccs = self.detect_and_sort(self.target)?;
-        let current_sccs = self.detect_and_sort(self.current)?;
+        let reverse_topo_sccs = self.detect_and_sort(self.target)?;
+        let mut current_sccs = self.detect_and_sort(self.current)?;
+
+        // 🛡️ FIX 1: Reverse current_sccs so dependents (leaves) drop before dependencies (roots)
+        current_sccs.reverse();
 
         // --- PHASE 1 & 2: SEVER & DROP ---
         for scc in current_sccs {
             let will_drop_scc = self.check_scc_dropped(&scc);
             if will_drop_scc {
-                // 🛡️ RESTORATION 2: Sever Ghost Edges BEFORE dropping!
                 let ghost_edges = self.find_incoming_ghost_edges(&scc);
                 for (source_table, constraint) in ghost_edges {
                     plan.sever_phase_1
@@ -151,7 +152,6 @@ impl<'a> GraphDiffer<'a> {
                             NodeDef::Table { name, .. } => {
                                 plan.drops_phase_2.push(SchemaMutation::DropTable(name));
                             }
-                            // 🛡️ RESTORATION 1: Actually drop the Enum!
                             NodeDef::Enum { name, .. } => {
                                 plan.drops_phase_2.push(SchemaMutation::DropEnum(name));
                             }
@@ -162,15 +162,46 @@ impl<'a> GraphDiffer<'a> {
         }
 
         // --- PHASE 3 & 4: RENAMES & CREATES (Forward Topo) ---
-        reverse_topo_sccs.reverse();
+        // 🛡️ FIX 1: Removed reverse_topo_sccs.reverse() to preserve root-first ordering
 
         for scc in reverse_topo_sccs {
-            // 🛡️ FIX 3a: Actually processing Cyclic Super Nodes instead of ignoring them
+            // 🛡️ FIX 4: Process schema evolution logic for nodes inside a cyclic SCC block
             if scc.len() > 1 {
                 let mut tables = Vec::new();
                 for id in &scc {
                     if let Some(node) = self.target.nodes.get(id.0 as usize) {
                         tables.push(node);
+                        match node {
+                            NodeDef::Table { name, .. } => {
+                                if let Some(old_name) = self.lineage.get_table_rename(name) {
+                                    plan.renames_phase_3.push(SchemaMutation::RenameTable {
+                                        old: old_name.clone(),
+                                        new: name,
+                                    });
+                                    if let Some(current_node) = self.find_table_in_current(&old_name) {
+                                        self.diff_columns(current_node, *id, &mut plan);
+                                    }
+                                } else if let Some(current_node) = self.find_table_in_current(name) {
+                                    self.diff_columns(current_node, *id, &mut plan);
+                                }
+                            }
+                            NodeDef::Enum { name, variants, .. } => {
+                                if let Some(NodeDef::Enum { variants: old_variants, .. }) =
+                                    self.find_enum_in_current(name)
+                                {
+                                    if !self.variants_are_additive(old_variants, variants) {
+                                        let affected_columns = self.find_columns_using_enum(name);
+                                        plan.alters_phase_4.push(SchemaMutation::ShadowSwapEnum {
+                                            name,
+                                            old_variants: old_variants.clone(),
+                                            new_variants: variants.clone(),
+                                            affected_columns,
+                                        });
+                                    }
+                                }
+                            }
+                            NodeDef::View { .. } => {}
+                        }
                     }
                 }
                 let deferred_edges = self.extract_cyclic_edges(&scc, self.target);
@@ -180,7 +211,6 @@ impl<'a> GraphDiffer<'a> {
             }
 
             if let Some(target_node_id) = scc.first() {
-                // 🛡️ UAC FIX 1: Safe array lookup
                 if let Some(node) = self.target.nodes.get(target_node_id.0 as usize) {
                     match node {
                         NodeDef::Enum { name, variants, .. } => {
@@ -204,7 +234,6 @@ impl<'a> GraphDiffer<'a> {
                             }
                         }
                         NodeDef::Table { name, .. } => {
-                            // 🛡️ FIX 3b: Table Alteration Void Filled & Theorem 8.1 Evaluated
                             if let Some(old_name) = self.lineage.get_table_rename(name) {
                                 plan.renames_phase_3.push(SchemaMutation::RenameTable {
                                     old: old_name.clone(),
@@ -214,10 +243,8 @@ impl<'a> GraphDiffer<'a> {
                                     self.diff_columns(current_node, *target_node_id, &mut plan);
                                 }
                             } else if let Some(current_node) = self.find_table_in_current(name) {
-                                // If the table exists, we MUST diff columns
                                 self.diff_columns(current_node, *target_node_id, &mut plan);
                             } else {
-                                // Table is entirely new
                                 plan.alters_phase_4
                                     .push(SchemaMutation::CreateTable { name, def: node });
                             }
@@ -233,13 +260,11 @@ impl<'a> GraphDiffer<'a> {
             }
         }
 
-        // Secondary sort to prevent chain-rename deadlocks
         plan.renames_phase_3 = self.sort_rename_chain(plan.renames_phase_3);
 
         Ok(plan)
     }
 
-    // 🛡️ FIX 3c: Actual implementation of Tarjan's SCC Algorithm using safe edge traversal
     fn detect_and_sort(
         &self,
         graph: &'a SchemaGraph<'a>,
@@ -269,7 +294,6 @@ impl<'a> GraphDiffer<'a> {
         state: &mut TarjanState,
         depth: u16,
     ) -> Result<(), DiffError> {
-        // Stack overflow protection (UAC Compliance)
         if depth > 256 {
             return Err(DiffError::CyclicDeadlockUnresolved);
         }
@@ -280,7 +304,6 @@ impl<'a> GraphDiffer<'a> {
         state.stack.push(u);
         state.on_stack.insert(u);
 
-        // 🛡️ UAC FIX 1: Safe array lookup, traversing actual Directed Edges
         if let Some(edges) = graph.adjacency_list.get(u.0 as usize) {
             for edge in edges {
                 let v = edge.to_node;
@@ -299,7 +322,6 @@ impl<'a> GraphDiffer<'a> {
             }
         }
 
-        // Generate SCC (Condensation)
         if state.lowlinks.get(&u) == state.indices.get(&u) {
             let mut scc = Vec::new();
             while let Some(w) = state.stack.pop() {
@@ -315,7 +337,6 @@ impl<'a> GraphDiffer<'a> {
         Ok(())
     }
 
-    // 🛡️ FIX 2: Safely extract dynamic column dependencies without dummy hardcoding
     fn find_columns_using_enum(&self, enum_name: &str) -> Vec<(&'a str, &'a str)> {
         let mut affected = Vec::new();
 
@@ -347,7 +368,6 @@ impl<'a> GraphDiffer<'a> {
         affected
     }
 
-    // 🛡️ Scans the current graph for preserved tables that hold foreign keys pointing to dropped tables
     fn find_incoming_ghost_edges(&self, dropped_scc: &[SchemaNodeId]) -> Vec<(&'a str, &'a str)> {
         let mut ghost_edges = Vec::new();
         let dropped_set: HashSet<SchemaNodeId> = dropped_scc.iter().copied().collect();
@@ -355,11 +375,9 @@ impl<'a> GraphDiffer<'a> {
         for (i, edges) in self.current.adjacency_list.iter().enumerate() {
             let source_node_id = SchemaNodeId(u32::try_from(i).unwrap_or_default());
 
-            // If the source node is NOT being dropped...
             if !dropped_set.contains(&source_node_id) {
                 if let Some(NodeDef::Table { name: source_table, .. }) = self.current.nodes.get(i) {
                     for edge in edges {
-                        // ...but its foreign key points TO a node that IS being dropped
                         if dropped_set.contains(&edge.to_node) {
                             if let EdgeType::ForeignKey { constraint_name, .. } = edge.edge_type {
                                 ghost_edges.push((*source_table, constraint_name));
@@ -392,7 +410,6 @@ impl<'a> GraphDiffer<'a> {
         cyclic_edges
     }
 
-    // Diff individual columns (Add, Drop, Alter)
     fn diff_columns(
         &self,
         _current: &'a NodeDef,
@@ -534,17 +551,17 @@ impl<'a> GraphDiffer<'a> {
         }
     }
 
+    // 🛡️ FIX 3: Validated Dispatching based on Node Variants
     fn check_scc_dropped(&self, scc: &[SchemaNodeId]) -> bool {
         for id in scc {
             if let Some(node) = self.current.nodes.get(id.0 as usize) {
-                match node {
-                    NodeDef::Table { name, .. }
-                    | NodeDef::Enum { name, .. }
-                    | NodeDef::View { name, .. } => {
-                        if self.find_table_in_target(name).is_some() {
-                            return false;
-                        }
-                    }
+                let found_in_target = match node {
+                    NodeDef::Table { name, .. } => self.find_table_in_target(name).is_some(),
+                    NodeDef::Enum { name, .. } => self.find_enum_in_target(name).is_some(),
+                    NodeDef::View { name, .. } => self.find_view_in_target(name).is_some(),
+                };
+                if found_in_target {
+                    return false;
                 }
             }
         }
@@ -556,16 +573,46 @@ impl<'a> GraphDiffer<'a> {
         old.iter().all(|v| new_set.contains(v))
     }
 
-    fn find_table_in_target(&self, _name: &str) -> Option<&'a NodeDef<'a>> {
-        None
+    // 🛡️ FIX 2: Replaced Hardcoded Stubs with strict `.find()` matching
+    fn find_table_in_target(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
+        self.target.nodes.iter().find(|n| match n {
+            NodeDef::Table { name, .. } => *name == search_name,
+            _ => false,
+        })
     }
-    fn find_table_in_current(&self, _name: &str) -> Option<&'a NodeDef<'a>> {
-        None
+    
+    fn find_table_in_current(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
+        self.current.nodes.iter().find(|n| match n {
+            NodeDef::Table { name, .. } => *name == search_name,
+            _ => false,
+        })
     }
-    fn find_enum_in_current(&self, _name: &str) -> Option<&'a NodeDef<'a>> {
-        None
+    
+    fn find_enum_in_target(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
+        self.target.nodes.iter().find(|n| match n {
+            NodeDef::Enum { name, .. } => *name == search_name,
+            _ => false,
+        })
     }
-    fn find_view_in_current(&self, _name: &str) -> Option<&'a NodeDef<'a>> {
-        None
+    
+    fn find_enum_in_current(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
+        self.current.nodes.iter().find(|n| match n {
+            NodeDef::Enum { name, .. } => *name == search_name,
+            _ => false,
+        })
+    }
+    
+    fn find_view_in_target(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
+        self.target.nodes.iter().find(|n| match n {
+            NodeDef::View { name, .. } => *name == search_name,
+            _ => false,
+        })
+    }
+    
+    fn find_view_in_current(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
+        self.current.nodes.iter().find(|n| match n {
+            NodeDef::View { name, .. } => *name == search_name,
+            _ => false,
+        })
     }
 }
