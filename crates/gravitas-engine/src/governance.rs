@@ -239,10 +239,7 @@ mod tests {
             Some("OUTAGE-101".to_string()),
         );
 
-        assert!(matches!(
-            result,
-            Err(LedgerError::EmergencyBypassTriggered { ticket_id: _ })
-        ));
+        assert!(matches!(result, Err(LedgerError::EmergencyBypassTriggered { ticket_id: _ })));
 
         let empty_result = GravitasGovernanceGate::verify_signature_bundle(
             &ledger,
@@ -252,10 +249,7 @@ mod tests {
             Some("   ".to_string()),
         );
 
-        assert!(matches!(
-            empty_result,
-            Err(LedgerError::Governance(_))
-        ));
+        assert!(matches!(empty_result, Err(LedgerError::Governance(_))));
     }
 
     #[test]
@@ -325,7 +319,10 @@ mod tests {
         let sig2 = hex::encode(key2.sign(payload).to_bytes());
         let sig3 = hex::encode(key3.sign(payload).to_bytes());
         let raw_sigs = vec![(pk1, sig1), (pk2, sig2), (pk3, sig3)];
-        assert!(GravitasGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs, true, None).is_ok());
+        assert!(GravitasGovernanceGate::verify_signature_bundle(
+            &ledger, payload, raw_sigs, true, None
+        )
+        .is_ok());
     }
 
     #[test]
@@ -334,24 +331,44 @@ mod tests {
         let valid_key = SigningKey::generate(&mut csprng);
         let valid_pk = hex::encode(valid_key.verifying_key().to_bytes());
 
-        let ledger = setup_test_ledger(1, vec!["invalid".to_string(), "00".to_string(), valid_pk.clone()]);
+        let ledger =
+            setup_test_ledger(1, vec!["invalid".to_string(), "00".to_string(), valid_pk.clone()]);
         let payload = b"payload";
-        
+
         let sig_invalid_hex = "invalid_sig";
         let sig_short = "00";
-        
+
         let raw_sigs1 = vec![("invalid".to_string(), "00".to_string())];
-        assert!(GravitasGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs1, true, None).is_err());
+        assert!(GravitasGovernanceGate::verify_signature_bundle(
+            &ledger, payload, raw_sigs1, true, None
+        )
+        .is_err());
 
         let raw_sigs2 = vec![("00".to_string(), "00".to_string())];
-        assert!(GravitasGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs2, true, None).is_err());
+        assert!(GravitasGovernanceGate::verify_signature_bundle(
+            &ledger, payload, raw_sigs2, true, None
+        )
+        .is_err());
 
         let raw_sigs3 = vec![(valid_pk.clone(), sig_invalid_hex.to_string())];
-        assert!(GravitasGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs3, true, None).is_err());
+        assert!(GravitasGovernanceGate::verify_signature_bundle(
+            &ledger, payload, raw_sigs3, true, None
+        )
+        .is_err());
 
         let raw_sigs4 = vec![(valid_pk.clone(), sig_short.to_string())];
-        assert!(GravitasGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs4, true, None).is_err());
+        assert!(GravitasGovernanceGate::verify_signature_bundle(
+            &ledger, payload, raw_sigs4, true, None
+        )
+        .is_err());
 
-        assert!(GravitasGovernanceGate::verify_signature_bundle(&ledger, payload, vec![], true, Some("   ".to_string())).is_err());
+        assert!(GravitasGovernanceGate::verify_signature_bundle(
+            &ledger,
+            payload,
+            vec![],
+            true,
+            Some("   ".to_string())
+        )
+        .is_err());
     }
 }

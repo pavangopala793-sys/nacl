@@ -110,7 +110,7 @@ pub struct LineageLedger;
 impl LineageLedger {
     #[must_use]
     pub fn verify_hash(&self, name: &str, _hash: &str) -> bool {
-        if name == "FailHash" { false } else { true }
+        name != "FailHash"
     }
     #[must_use]
     pub fn get_table_rename(&self, name: &str) -> Option<String> {
@@ -936,12 +936,11 @@ mod tests {
 
     #[test]
     fn test_is_node_actually_dropped_hash() {
-        let current_graph = SchemaGraph {
-            nodes: vec![t("SomeTable")],
-            adjacency_list: vec![vec![]],
-        };
+        let current_graph =
+            SchemaGraph { nodes: vec![t("SomeTable")], adjacency_list: vec![vec![]] };
         let ledger = LineageLedger;
-        let differ = GraphDiffer { current: &current_graph, target: &current_graph, lineage: &ledger };
+        let differ =
+            GraphDiffer { current: &current_graph, target: &current_graph, lineage: &ledger };
         assert!(!differ.is_node_actually_dropped(SchemaNodeId(0)));
     }
 
@@ -950,65 +949,82 @@ mod tests {
         let n1 = NodeDef::Table { name: "TriggerRename", ast_hash: "hash", indexes: vec![] };
         let n2 = NodeDef::Enum { name: "SomeEnum", variants: vec!["A"], ast_hash: "hash" };
         let current_graph = SchemaGraph {
-            nodes: vec![t("OldRename"), NodeDef::Enum { name: "SomeEnum", variants: vec!["B"], ast_hash: "hash" }],
+            nodes: vec![
+                t("OldRename"),
+                NodeDef::Enum { name: "SomeEnum", variants: vec!["B"], ast_hash: "hash" },
+            ],
             adjacency_list: vec![
-                vec![DirectedEdge { to_node: SchemaNodeId(1), edge_type: EdgeType::ViewDependency }],
-                vec![DirectedEdge { to_node: SchemaNodeId(0), edge_type: EdgeType::ViewDependency }]
+                vec![DirectedEdge {
+                    to_node: SchemaNodeId(1),
+                    edge_type: EdgeType::ViewDependency,
+                }],
+                vec![DirectedEdge {
+                    to_node: SchemaNodeId(0),
+                    edge_type: EdgeType::ViewDependency,
+                }],
             ],
         };
         let target_graph = SchemaGraph {
             nodes: vec![n1, n2],
             adjacency_list: vec![
-                vec![DirectedEdge { to_node: SchemaNodeId(1), edge_type: EdgeType::ViewDependency }],
-                vec![DirectedEdge { to_node: SchemaNodeId(0), edge_type: EdgeType::ViewDependency }]
+                vec![DirectedEdge {
+                    to_node: SchemaNodeId(1),
+                    edge_type: EdgeType::ViewDependency,
+                }],
+                vec![DirectedEdge {
+                    to_node: SchemaNodeId(0),
+                    edge_type: EdgeType::ViewDependency,
+                }],
             ],
         };
         let ledger = LineageLedger;
-        let differ = GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
-        
+        let differ =
+            GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
+
         let plan = differ.compute_plan()?;
-        assert!(plan.renames_phase_3.iter().any(|m| matches!(m, SchemaMutation::RenameTable { old, .. } if old == "OldRename")));
+        assert!(plan
+            .renames_phase_3
+            .iter()
+            .any(|m| matches!(m, SchemaMutation::RenameTable { old, .. } if old == "OldRename")));
         Ok(())
     }
 
     #[test]
     fn test_rename_lookup_scc_1() -> Result<(), DiffError> {
         let n1 = NodeDef::Table { name: "TriggerRename", ast_hash: "hash", indexes: vec![] };
-        let current_graph = SchemaGraph {
-            nodes: vec![t("OldRename")],
-            adjacency_list: vec![vec![]],
-        };
-        let target_graph = SchemaGraph {
-            nodes: vec![n1],
-            adjacency_list: vec![vec![]],
-        };
+        let current_graph =
+            SchemaGraph { nodes: vec![t("OldRename")], adjacency_list: vec![vec![]] };
+        let target_graph = SchemaGraph { nodes: vec![n1], adjacency_list: vec![vec![]] };
         let ledger = LineageLedger;
-        let differ = GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
-        
+        let differ =
+            GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
+
         let plan = differ.compute_plan()?;
-        assert!(plan.renames_phase_3.iter().any(|m| matches!(m, SchemaMutation::RenameTable { old, .. } if old == "OldRename")));
+        assert!(plan
+            .renames_phase_3
+            .iter()
+            .any(|m| matches!(m, SchemaMutation::RenameTable { old, .. } if old == "OldRename")));
         Ok(())
     }
 
     #[test]
     fn test_additive_enum_plan() -> Result<(), DiffError> {
         let e1_curr = NodeDef::Enum { name: "AdditiveEnum", variants: vec!["A"], ast_hash: "hash" };
-        let e1_targ = NodeDef::Enum { name: "AdditiveEnum", variants: vec!["A", "B"], ast_hash: "hash" };
-        
-        let current_graph = SchemaGraph {
-            nodes: vec![e1_curr],
-            adjacency_list: vec![vec![]],
-        };
-        let target_graph = SchemaGraph {
-            nodes: vec![e1_targ],
-            adjacency_list: vec![vec![]],
-        };
+        let e1_targ =
+            NodeDef::Enum { name: "AdditiveEnum", variants: vec!["A", "B"], ast_hash: "hash" };
+
+        let current_graph = SchemaGraph { nodes: vec![e1_curr], adjacency_list: vec![vec![]] };
+        let target_graph = SchemaGraph { nodes: vec![e1_targ], adjacency_list: vec![vec![]] };
         let ledger = LineageLedger;
-        let differ = GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
-        
+        let differ =
+            GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
+
         let plan = differ.compute_plan()?;
         // Since variants are additive, it should NOT generate a ShadowSwapEnum
-        assert!(!plan.alters_phase_4.iter().any(|m| matches!(m, SchemaMutation::ShadowSwapEnum { .. })));
+        assert!(!plan
+            .alters_phase_4
+            .iter()
+            .any(|m| matches!(m, SchemaMutation::ShadowSwapEnum { .. })));
         Ok(())
     }
 
@@ -1022,7 +1038,7 @@ mod tests {
             SchemaMutation::RenameTable { old: "A".to_string(), new: "B".to_string() },
             SchemaMutation::RenameTable { old: "B".to_string(), new: "A".to_string() },
         ];
-        
+
         let sorted = differ.sort_rename_chain(chain);
         assert_eq!(sorted.len(), 3);
         assert!(sorted.iter().any(|m| matches!(m, SchemaMutation::RenameTable { new, .. } if new == "__shadow_tmp_A" || new == "__shadow_tmp_B")));
@@ -1030,13 +1046,12 @@ mod tests {
 
     #[test]
     fn test_verify_hash_fail() {
-        let current_graph = SchemaGraph {
-            nodes: vec![t("FailHash")],
-            adjacency_list: vec![vec![]],
-        };
+        let current_graph =
+            SchemaGraph { nodes: vec![t("FailHash")], adjacency_list: vec![vec![]] };
         let target_graph = SchemaGraph { nodes: vec![], adjacency_list: vec![] };
         let ledger = LineageLedger;
-        let differ = GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
+        let differ =
+            GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
         assert!(differ.is_node_actually_dropped(SchemaNodeId(0)));
     }
 }

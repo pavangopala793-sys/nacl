@@ -469,7 +469,10 @@ mod tests {
             is_resolved: false,
         };
         let _ = ledger.commit_epoch("x", vec![], BTreeMap::new(), Some(emergency)).unwrap();
-        assert_eq!(ledger.epochs[0].emergency_bypass.as_ref().unwrap().outage_ticket_id, "EXPLICIT-1");
+        assert_eq!(
+            ledger.epochs[0].emergency_bypass.as_ref().unwrap().outage_ticket_id,
+            "EXPLICIT-1"
+        );
     }
 
     #[test]
@@ -482,11 +485,11 @@ mod tests {
             },
             epochs: vec![],
         };
-        
+
         let schema1 = r#"@break_glass_emergency_bypass = "NO_END_QUOTE"#;
         assert!(ledger.commit_epoch(schema1, vec![], BTreeMap::new(), None).is_ok());
         assert!(ledger.epochs.last().unwrap().emergency_bypass.is_none());
-        
+
         let schema2 = r#"@break_glass_emergency_bypass = OUTAGE"#;
         assert!(ledger.commit_epoch(schema2, vec![], BTreeMap::new(), None).is_ok());
         assert!(ledger.epochs.last().unwrap().emergency_bypass.is_none());
