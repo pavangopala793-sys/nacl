@@ -62,12 +62,18 @@ jobs:
           # 🛡️ Ensure LLVM coverage tools are physically present
           components: llvm-tools-preview 
 
+ 
+
+      # 🛡️ THE FIX: Immutable Binary Provisioning
+      # Bypasses the 'rustix' compile-time breakage by downloading a pre-compiled, checksum-verified executable.
+      - name: 🔒 Provision Immutable Fuzzer Binary
+        uses: taiki-e/install-action@5418c86d88bd56f26e2ebaeaf862215cbb81e188 # v2.38.6
+        with:
+          tool: cargo-fuzz@0.12.2
+
       - name: 🦠 [SECURITY] Bounded libFuzzer Chaos Attack
         run: |
-          # 🛡️ Locked version prevents CI bloat
-          cargo +nightly install cargo-fuzz --version 0.12.0 --locked
-          
-          # 🛡️ Dedicated target-dir to prevent Nightly/Stable cache corruption
+          # 🛡️ Dedicated target-dir to prevent Nightly/Stable cache corruption!
           cargo +nightly fuzz run fuzz_ast_parser \
             --target-dir=target/fuzz_cache \
             -- -max_total_time=60
