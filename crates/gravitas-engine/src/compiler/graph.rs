@@ -185,13 +185,10 @@ impl<'a> GraphDiffer<'a> {
                                     old: old_name.clone(),
                                     new: (*name).to_string(),
                                 });
-                                if let Some(current_node) =
-                                    self.find_table_in_current(&old_name)
-                                {
+                                if let Some(current_node) = self.find_table_in_current(&old_name) {
                                     self.diff_columns(current_node, *id, plan);
                                 }
-                            } else if let Some(current_node) = self.find_table_in_current(name)
-                            {
+                            } else if let Some(current_node) = self.find_table_in_current(name) {
                                 self.diff_columns(current_node, *id, plan);
                             }
                         }
@@ -215,8 +212,7 @@ impl<'a> GraphDiffer<'a> {
                 }
             }
             let deferred_edges = self.extract_cyclic_edges(scc, self.target);
-            plan.alters_phase_4
-                .push(SchemaMutation::CyclicSuperNode { tables, deferred_edges });
+            plan.alters_phase_4.push(SchemaMutation::CyclicSuperNode { tables, deferred_edges });
             return;
         }
 
