@@ -20,16 +20,16 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Initialize Stable Compiler Frame
-        uses: dtolnay/rust-toolchain@439efdc1d5c1630a9040bb7b35f69c5b60286852 # stable
+        uses: dtolnay/rust-toolchain@stable # stable
         with:
           components: clippy, rustfmt
 
       - name: Stateful Cargo Optimization Cache
-        uses: swatinem/rust-cache@23bde2534dae3d21ec365116205f855e54359175 # v2.7.3
+        uses: swatinem/rust-cache@v2.7.3 # v2.7.3
 
       # 🛡️ Enforce the deny.toml rules against Supply Chain Poisoning
       - name: 🔒 [SECURITY] Enforce Cryptographic Dependency Graph (cargo-deny)
-        uses: EmbarkStudios/cargo-deny-action@3f4a4725b1f4530843454cfec561148e244b7fbf # v2.0.4
+        uses: EmbarkStudios/cargo-deny-action@v2.0.4 # v2.0.4
         with:
           command: check advisories bans licenses sources
 
@@ -67,7 +67,7 @@ jobs:
       # 🛡️ THE FIX: Immutable Binary Provisioning
       # Bypasses the 'rustix' compile-time breakage by downloading a pre-compiled, checksum-verified executable.
       - name: 🔒 Provision Immutable Fuzzer Binary
-        uses: taiki-e/install-action@5418c86d88bd56f26e2ebaeaf862215cbb81e188 # v2.38.6
+        uses: taiki-e/install-action@v2.38.6 # v2.38.6
         with:
           tool: cargo-fuzz@0.12.2
 
