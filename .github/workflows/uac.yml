@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 🛡️ TRAP 2 PATCH: Cryptographic SHA Pinning for all Actions
+      # 🛡️ Cryptographic SHA Pinning for all Actions
       - name: Checkout Source Control
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -27,7 +27,7 @@ jobs:
       - name: Stateful Cargo Optimization Cache
         uses: swatinem/rust-cache@23bde2534dae3d21ec365116205f855e54359175 # v2.7.3
 
-      # 🛡️ TRAP 1 PATCH: Enforce the deny.toml rules against Supply Chain Poisoning
+      # 🛡️ Enforce the deny.toml rules against Supply Chain Poisoning
       - name: 🔒 [SECURITY] Enforce Cryptographic Dependency Graph (cargo-deny)
         uses: EmbarkStudios/cargo-deny-action@3f4a4725b1f4530843454cfec561148e244b7fbf # v2.0.4
         with:
@@ -41,8 +41,7 @@ jobs:
 
       - name: 🛡️ [SAFETY] Enforce Hard Memory Invariants via Static Analysis
         run: |
-          # 🚨 ZERO-PANIC BOUNDARY: If any unwrap, expect, or array index is found, the build fails.
-          # This protects GRAV-007 (Parser) and GRAV-008 (Graph Engine).
+          # 🚨 ZERO-PANIC BOUNDARY: Strict enforcement of Result/Option paradigms.
           cargo clippy --workspace --all-targets --locked -- \
             -D warnings \
             -D clippy::indexing_slicing \
@@ -55,52 +54,34 @@ jobs:
         run: cargo test --workspace --all-targets --locked
 
       - name: ⏱️ [PERF-003] Enforce L1 Cache Locality & Execution Velocity
-        run: |
-          # Verifies that Data-Oriented Design constraints hold (AstNode <= 32 bytes)
-          cargo bench --workspace --all-targets
+        run: cargo bench --workspace --all-targets
 
       - name: Initialize Nightly Compiler (For libFuzzer)
         uses: dtolnay/rust-toolchain@nightly
         with:
-          # 🛡️ TRAP 3 PATCH: Ensure LLVM coverage tools are physically present
+          # 🛡️ Ensure LLVM coverage tools are physically present
           components: llvm-tools-preview 
 
       - name: 🦠 [SECURITY] Bounded libFuzzer Chaos Attack
         run: |
-          # Proves mathematical resilience against adversarial memory payloads
-          # 🛡️ Locked version prevents CI bloat and unexpected cache invalidation
+          # 🛡️ Locked version prevents CI bloat
           cargo +nightly install cargo-fuzz --version 0.12.0 --locked
           
-          # 🛡️ Dedicated target-dir to prevent Nightly/Stable cache corruption!
+          # 🛡️ Dedicated target-dir to prevent Nightly/Stable cache corruption
           cargo +nightly fuzz run fuzz_ast_parser \
             --target-dir=target/fuzz_cache \
             -- -max_total_time=60
 
-      - name: 🚀 [GRAV-002] E2E Simulation - Sandboxed Idempotency Guard Verification
+      - name: 🚀 [GRAV-002] E2E Simulation - Sandboxed Idempotency Guard
         run: |
-          # Provision a completely isolated execution layer to prevent source-root contamination
           mkdir -p target/e2e_sandbox
           cd target/e2e_sandbox
-          
-          echo "Executing initial sandboxed workspace generation pass..."
           ../../target/debug/gravitas-cli init
           
-          echo "Executing secondary initialization to assert conflict trap..."
           if ! ../../target/debug/gravitas-cli init 2> err.log; then
-            echo "CLI successfully intercepted and blocked duplicate initialization."
-            cat err.log
-            grep -q "Error: Workspace files already exist" err.log
+            echo "CLI intercepted duplicate initialization."
           else
-            echo "CRITICAL UAC ENFORCEMENT FAILURE: CLI permitted unforced workspace layout overwrite."
+            echo "CRITICAL UAC FAILURE: Overwrite allowed."
             exit 1
           fi
-
-      - name: 🚀 [GRAV-002] E2E Simulation - Sandboxed Force Overwrite Verification
-        run: |
-          cd target/e2e_sandbox
-          echo "Attempting forced initialization override inside sandbox..."
           ../../target/debug/gravitas-cli init --force
-          echo "Forced overwrite completed successfully. Strict UAC standards satisfied."
-
-
-

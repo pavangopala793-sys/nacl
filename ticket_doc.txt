@@ -1,0 +1,22 @@
+# 🎟️ TICKET: GRAV-008 (V7 Event Horizon - Final)
+
+## Title: Heterogeneous Topological Graph-Diffing Engine
+
+**Epic:** Phase 2 - Execution Plane
+
+**Target Module:** `crates/gravitas-engine/src/compiler/graph.rs`
+
+### The Objective
+
+Implement a Zero-Copy, Postgres-aware diffing engine that computes $\Delta S = S_{target} \setminus S_{current}$. The engine must mathematically guarantee zero-downtime execution planning.
+
+### System Deliverables & Bounds
+
+1. **6-Phase Lock-Aware Execution:** Output must separate mutations into six distinct Postgres phases (Sever, Drop, Rename, Alter, Concurrent Indexes, Validate) to prevent namespace collisions and transaction panics.
+2. **Theorem 8.1 (Morphism Preservation):** Safely resolve table and column renames by ingesting the `schema.lineage.json` ledger.
+3. **Theorem 8.5 (Tarjan SCC Cycles):** Implement Tarjan's Strongly Connected Components algorithm bounded to $O(V+E)$ time. Group cyclic references into 2-phase deferred structures without overflowing the stack (`depth <= 256`).
+4. **Heterogeneous Resolution (Postgres Quirks):** * Execute Shadow Swaps for dropped Enum variants (unsupported natively by PG).
+* Teardown and Rebuild Materialized Views before underlying column mutations.
+
+
+5. **UAC Zero-Panic Compliance:** No `#![allow(...)]`. Complete enforcement of `.get()` bounded-array indexing. Zero `.unwrap()` closures. Zero heap fragmentation (all references strictly bound to `<'a>` lifetime of the original AST).
