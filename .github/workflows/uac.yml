@@ -72,7 +72,7 @@ jobs:
       - name: 🔒 Provision Immutable Fuzzer Binary
         uses: taiki-e/install-action@v2.38.6 # v2.38.6
         with:
-          tool: cargo-fuzz@0.12.2
+          tool: cargo-fuzz@0.12.0
 
       - name: 🦠 [SECURITY] Bounded libFuzzer Chaos Attack
         run: |
