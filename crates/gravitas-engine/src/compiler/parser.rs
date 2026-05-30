@@ -259,10 +259,7 @@ mod tests {
         let result = parser.finish(vec![root]);
 
         assert_eq!(result.arena.nodes.len(), 5);
-        assert!(matches!(
-            result.arena.get(root),
-            Some(AstNode::BinaryOp { operator: 1, .. })
-        ));
+        assert!(matches!(result.arena.get(root), Some(AstNode::BinaryOp { operator: 1, .. })));
     }
 
     #[test]
