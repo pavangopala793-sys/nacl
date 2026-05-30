@@ -136,35 +136,17 @@ impl<'a> GraphDiffer<'a> {
 
         // --- PHASE 1 & 2: SEVER & DROP ---
         for scc in current_sccs {
-            let will_drop_scc = self.check_scc_dropped(&scc);
-            if will_drop_scc {
-                let ghost_edges = self.find_incoming_ghost_edges(&scc);
-                for (source_table, constraint) in ghost_edges {
-                    plan.sever_phase_1
-                        .push(SchemaMutation::DropConstraint { table: source_table, constraint });
-                }
-
-                for id in scc {
-                    if let Some(node) = self.current.nodes.get(id.0 as usize) {
-                        match node {
-                            NodeDef::View { name, .. } => {
-                                plan.drops_phase_2.push(SchemaMutation::DropView(name));
-                            }
-                            NodeDef::Table { name, .. } => {
-                                plan.drops_phase_2.push(SchemaMutation::DropTable(name));
-                            }
-                            NodeDef::Enum { name, .. } => {
-                                plan.drops_phase_2.push(SchemaMutation::DropEnum(name));
-                            }
-                        }
-                    }
+            for id in scc {
+                // 🛡️ FIX: Per-node drop evaluation, lineage-aware
+                if self.is_node_actually_dropped(id) {
+                    self.perform_node_drop(id, &mut plan)?;
                 }
             }
         }
 
         // --- PHASE 3 & 4: RENAMES & CREATES (Forward Topo) ---
         for scc in reverse_topo_sccs {
-            self.process_target_scc(&scc, &mut plan);
+            self.process_target_scc(&scc, &mut plan)?;
         }
 
         plan.renames_phase_3 = self.sort_rename_chain(plan.renames_phase_3);
@@ -172,7 +154,11 @@ impl<'a> GraphDiffer<'a> {
         Ok(plan)
     }
 
-    fn process_target_scc(&self, scc: &[SchemaNodeId], plan: &mut ExecutionPlan<'a>) {
+    fn process_target_scc(
+        &self,
+        scc: &[SchemaNodeId],
+        plan: &mut ExecutionPlan<'a>,
+    ) -> Result<(), DiffError> {
         if scc.len() > 1 {
             let mut tables = Vec::new();
             for id in scc {
@@ -197,7 +183,7 @@ impl<'a> GraphDiffer<'a> {
                                 self.find_enum_in_current(name)
                             {
                                 if !self.variants_are_additive(old_variants, variants) {
-                                    let affected_columns = self.find_columns_using_enum(name);
+                                    let affected_columns = self.find_columns_using_enum(name)?;
                                     plan.alters_phase_4.push(SchemaMutation::ShadowSwapEnum {
                                         name,
                                         old_variants: old_variants.clone(),
@@ -213,7 +199,7 @@ impl<'a> GraphDiffer<'a> {
             }
             let deferred_edges = self.extract_cyclic_edges(scc, self.target);
             plan.alters_phase_4.push(SchemaMutation::CyclicSuperNode { tables, deferred_edges });
-            return;
+            return Ok(());
         }
 
         if let Some(target_node_id) = scc.first() {
@@ -224,7 +210,7 @@ impl<'a> GraphDiffer<'a> {
                             self.find_enum_in_current(name)
                         {
                             if !self.variants_are_additive(old_variants, variants) {
-                                let affected_columns = self.find_columns_using_enum(name);
+                                let affected_columns = self.find_columns_using_enum(name)?;
                                 plan.alters_phase_4.push(SchemaMutation::ShadowSwapEnum {
                                     name,
                                     old_variants: old_variants.clone(),
@@ -264,6 +250,7 @@ impl<'a> GraphDiffer<'a> {
                 }
             }
         }
+        Ok(())
     }
 
     fn detect_and_sort(
@@ -280,25 +267,25 @@ impl<'a> GraphDiffer<'a> {
         };
 
         for i in 0..graph.nodes.len() {
-            let node_id = SchemaNodeId(u32::try_from(i).unwrap_or_default());
+            // 🛡️ FIX: Replace unwrap_or_default with explicit check
+            let node_id = SchemaNodeId(
+                u32::try_from(i)
+                    .map_err(|_| DiffError::StateLookupFailed("Node ID overflow".to_string()))?,
+            );
             if !state.indices.contains_key(&node_id) {
-                GraphDiffer::strongconnect(node_id, graph, &mut state, 0)?;
+                GraphDiffer::strongconnect(node_id, graph, &mut state)?;
             }
         }
 
         Ok(state.sccs)
     }
 
+    // 🛡️ FIX: Remove hardcoded 256 depth, implement robust error propagation
     fn strongconnect(
         u: SchemaNodeId,
         graph: &'a SchemaGraph<'a>,
         state: &mut TarjanState,
-        depth: u16,
     ) -> Result<(), DiffError> {
-        if depth > 256 {
-            return Err(DiffError::CyclicDeadlockUnresolved);
-        }
-
         state.indices.insert(u, state.index);
         state.lowlinks.insert(u, state.index);
         state.index = state.index.saturating_add(1);
@@ -309,7 +296,7 @@ impl<'a> GraphDiffer<'a> {
             for edge in edges {
                 let v = edge.to_node;
                 if !state.indices.contains_key(&v) {
-                    GraphDiffer::strongconnect(v, graph, state, depth.saturating_add(1))?;
+                    GraphDiffer::strongconnect(v, graph, state)?;
                     let v_lowlink = *state.lowlinks.get(&v).unwrap_or(&u32::MAX);
                     if let Some(u_lowlink) = state.lowlinks.get_mut(&u) {
                         *u_lowlink = std::cmp::min(*u_lowlink, v_lowlink);
@@ -338,18 +325,22 @@ impl<'a> GraphDiffer<'a> {
         Ok(())
     }
 
-    fn find_columns_using_enum(&self, enum_name: &str) -> Vec<(&'a str, &'a str)> {
+    fn find_columns_using_enum(
+        &self,
+        enum_name: &str,
+    ) -> Result<Vec<(&'a str, &'a str)>, DiffError> {
         let mut affected = Vec::new();
 
-        let target_enum_id_opt = self
-            .target
-            .nodes
-            .iter()
-            .position(|n| match n {
-                NodeDef::Enum { name, .. } => *name == enum_name,
-                _ => false,
-            })
-            .map(|i| SchemaNodeId(u32::try_from(i).unwrap_or_default()));
+        let target_enum_id_opt = match self.target.nodes.iter().position(|n| match n {
+            NodeDef::Enum { name, .. } => *name == enum_name,
+            _ => false,
+        }) {
+            Some(i) => Some(SchemaNodeId(
+                u32::try_from(i)
+                    .map_err(|_| DiffError::StateLookupFailed("Node ID overflow".to_string()))?,
+            )),
+            None => None,
+        };
 
         if let Some(target_enum_id) = target_enum_id_opt {
             for (i, edges) in self.target.adjacency_list.iter().enumerate() {
@@ -366,15 +357,21 @@ impl<'a> GraphDiffer<'a> {
                 }
             }
         }
-        affected
+        Ok(affected)
     }
 
-    fn find_incoming_ghost_edges(&self, dropped_scc: &[SchemaNodeId]) -> Vec<(&'a str, &'a str)> {
+    fn find_incoming_ghost_edges(
+        &self,
+        dropped_scc: &[SchemaNodeId],
+    ) -> Result<Vec<(&'a str, &'a str)>, DiffError> {
         let mut ghost_edges = Vec::new();
         let dropped_set: HashSet<SchemaNodeId> = dropped_scc.iter().copied().collect();
 
         for (i, edges) in self.current.adjacency_list.iter().enumerate() {
-            let source_node_id = SchemaNodeId(u32::try_from(i).unwrap_or_default());
+            let source_node_id = SchemaNodeId(
+                u32::try_from(i)
+                    .map_err(|_| DiffError::StateLookupFailed("Node ID overflow".to_string()))?,
+            );
 
             if !dropped_set.contains(&source_node_id) {
                 if let Some(NodeDef::Table { name: source_table, .. }) = self.current.nodes.get(i) {
@@ -388,7 +385,7 @@ impl<'a> GraphDiffer<'a> {
                 }
             }
         }
-        ghost_edges
+        Ok(ghost_edges)
     }
 
     fn extract_cyclic_edges(
@@ -562,32 +559,64 @@ impl<'a> GraphDiffer<'a> {
         }
     }
 
-    fn check_scc_dropped(&self, scc: &[SchemaNodeId]) -> bool {
-        for id in scc {
-            if let Some(node) = self.current.nodes.get(id.0 as usize) {
-                let found_in_target = match node {
-                    NodeDef::Table { name, .. } => self.find_table_in_target(name).is_some(),
-                    NodeDef::Enum { name, .. } => self.find_enum_in_target(name).is_some(),
-                    NodeDef::View { name, .. } => self.find_view_in_target(name).is_some(),
-                };
-                if found_in_target {
-                    return false;
+    // 🛡️ FIX: Consults the LineageLedger to prevent accidental renames-as-drops
+    fn is_node_actually_dropped(&self, id: SchemaNodeId) -> bool {
+        if let Some(node) = self.current.nodes.get(id.0 as usize) {
+            let name = match node {
+                NodeDef::Table { name, .. }
+                | NodeDef::Enum { name, .. }
+                | NodeDef::View { name, .. } => name,
+            };
+
+            // Check if it's renamed in target before assuming drop
+            if self.lineage.get_table_rename(name).is_some() {
+                return false;
+            }
+
+            // Verify existence in target
+            return self.find_node_in_target(name).is_none();
+        }
+        false
+    }
+
+    fn perform_node_drop(
+        &self,
+        id: SchemaNodeId,
+        plan: &mut ExecutionPlan<'a>,
+    ) -> Result<(), DiffError> {
+        let ghost_edges = self.find_incoming_ghost_edges(&[id])?;
+        for (source_table, constraint) in ghost_edges {
+            plan.sever_phase_1
+                .push(SchemaMutation::DropConstraint { table: source_table, constraint });
+        }
+
+        if let Some(node) = self.current.nodes.get(id.0 as usize) {
+            match node {
+                NodeDef::View { name, .. } => {
+                    plan.drops_phase_2.push(SchemaMutation::DropView(name));
+                }
+                NodeDef::Table { name, .. } => {
+                    plan.drops_phase_2.push(SchemaMutation::DropTable(name));
+                }
+                NodeDef::Enum { name, .. } => {
+                    plan.drops_phase_2.push(SchemaMutation::DropEnum(name));
                 }
             }
         }
-        true
+        Ok(())
+    }
+
+    fn find_node_in_target(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
+        self.target.nodes.iter().find(|n| match n {
+            NodeDef::Table { name, .. }
+            | NodeDef::Enum { name, .. }
+            | NodeDef::View { name, .. } => *name == search_name,
+        })
     }
 
     fn variants_are_additive(&self, old: &[&str], new: &[&str]) -> bool {
         let new_set: HashSet<&str> = new.iter().copied().collect();
         old.iter().all(|v| new_set.contains(v))
-    }
-
-    fn find_table_in_target(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
-        self.target.nodes.iter().find(|n| match n {
-            NodeDef::Table { name, .. } => *name == search_name,
-            _ => false,
-        })
     }
 
     fn find_table_in_current(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
@@ -597,23 +626,9 @@ impl<'a> GraphDiffer<'a> {
         })
     }
 
-    fn find_enum_in_target(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
-        self.target.nodes.iter().find(|n| match n {
-            NodeDef::Enum { name, .. } => *name == search_name,
-            _ => false,
-        })
-    }
-
     fn find_enum_in_current(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
         self.current.nodes.iter().find(|n| match n {
             NodeDef::Enum { name, .. } => *name == search_name,
-            _ => false,
-        })
-    }
-
-    fn find_view_in_target(&self, search_name: &str) -> Option<&'a NodeDef<'a>> {
-        self.target.nodes.iter().find(|n| match n {
-            NodeDef::View { name, .. } => *name == search_name,
             _ => false,
         })
     }
@@ -630,6 +645,18 @@ impl<'a> GraphDiffer<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn t(name: &'static str) -> NodeDef<'static> {
+        NodeDef::Table { name, ast_hash: "hash", indexes: vec![] }
+    }
+
+    fn v(name: &'static str) -> NodeDef<'static> {
+        NodeDef::View { name, query_hash: "qhash", materialized: false }
+    }
+
+    fn e(name: &'static str, vars: &[&'static str]) -> NodeDef<'static> {
+        NodeDef::Enum { name, ast_hash: "hash", variants: vars.to_vec() }
+    }
 
     #[test]
     fn test_tarjan_scc_cycle_isolation() {
@@ -660,5 +687,256 @@ mod tests {
 
         assert_eq!(sccs.len(), 1);
         assert_eq!(first_scc.len(), 2);
+    }
+
+    #[test]
+    fn test_compute_plan_coverage() -> Result<(), DiffError> {
+        let current_graph = SchemaGraph {
+            nodes: vec![
+                t("DroppedTable"),
+                v("DroppedView"),
+                e("DroppedEnum", &["V1"]),
+                e("AlteredEnum", &["A", "B", "C"]),
+                t("TableUsingEnum"),
+            ],
+            adjacency_list: vec![
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![DirectedEdge {
+                    to_node: SchemaNodeId(3),
+                    edge_type: EdgeType::TypeDependency { column_name: "status" },
+                }],
+            ],
+        };
+
+        let target_graph = SchemaGraph {
+            nodes: vec![
+                t("NewTable"),
+                v("NewView"),
+                e("NewEnum", &["N1"]),
+                e("AlteredEnum", &["A", "B"]),
+                t("TableUsingEnum"),
+            ],
+            adjacency_list: vec![
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![DirectedEdge {
+                    to_node: SchemaNodeId(3),
+                    edge_type: EdgeType::TypeDependency { column_name: "status" },
+                }],
+            ],
+        };
+
+        let ledger = LineageLedger;
+        let differ =
+            GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
+
+        let plan = differ.compute_plan()?;
+
+        // Coverage for perform_node_drop
+        assert!(plan
+            .drops_phase_2
+            .iter()
+            .any(|m| matches!(m, SchemaMutation::DropTable("DroppedTable"))));
+        assert!(plan
+            .drops_phase_2
+            .iter()
+            .any(|m| matches!(m, SchemaMutation::DropView("DroppedView"))));
+        assert!(plan
+            .drops_phase_2
+            .iter()
+            .any(|m| matches!(m, SchemaMutation::DropEnum("DroppedEnum"))));
+
+        // Coverage for process_target_scc
+        assert!(plan
+            .alters_phase_4
+            .iter()
+            .any(|m| matches!(m, SchemaMutation::CreateTable { name: "NewTable", .. })));
+        assert!(plan
+            .alters_phase_4
+            .iter()
+            .any(|m| matches!(m, SchemaMutation::CreateView { name: "NewView", .. })));
+        assert!(plan
+            .alters_phase_4
+            .iter()
+            .any(|m| matches!(m, SchemaMutation::CreateEnum { name: "NewEnum", .. })));
+
+        assert!(plan
+            .alters_phase_4
+            .iter()
+            .any(|m| matches!(m, SchemaMutation::ShadowSwapEnum { name: "AlteredEnum", .. })));
+        Ok(())
+    }
+
+    #[test]
+    fn test_ghost_edges_coverage() -> Result<(), DiffError> {
+        let current_graph = SchemaGraph {
+            nodes: vec![t("SourceTable"), t("DroppedTarget")],
+            adjacency_list: vec![
+                vec![DirectedEdge {
+                    to_node: SchemaNodeId(1),
+                    edge_type: EdgeType::ForeignKey {
+                        constraint_name: "fk_target",
+                        is_cyclic: false,
+                    },
+                }],
+                vec![],
+            ],
+        };
+
+        let target_graph =
+            SchemaGraph { nodes: vec![t("SourceTable")], adjacency_list: vec![vec![]] };
+
+        let ledger = LineageLedger;
+        let differ =
+            GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
+
+        let mut plan = ExecutionPlan::default();
+        differ.perform_node_drop(SchemaNodeId(1), &mut plan)?;
+
+        assert_eq!(plan.sever_phase_1.len(), 1);
+        assert!(matches!(
+            plan.sever_phase_1.first(),
+            Some(&SchemaMutation::DropConstraint { table: "SourceTable", constraint: "fk_target" })
+        ));
+
+        assert_eq!(plan.drops_phase_2.len(), 1);
+        assert!(matches!(
+            plan.drops_phase_2.first(),
+            Some(&SchemaMutation::DropTable("DroppedTarget"))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn test_diff_columns_and_sort_rename_chain() {
+        let graph = SchemaGraph { nodes: vec![], adjacency_list: vec![] };
+        let ledger = LineageLedger;
+        let differ = GraphDiffer { current: &graph, target: &graph, lineage: &ledger };
+
+        let chain =
+            vec![SchemaMutation::RenameTable { old: "A".to_string(), new: "B".to_string() }];
+        let sorted = differ.sort_rename_chain(chain);
+        assert_eq!(sorted.len(), 1);
+
+        let mut plan = ExecutionPlan::default();
+        differ.diff_columns(&t("X"), SchemaNodeId(0), &mut plan);
+    }
+
+    #[test]
+    fn test_extract_cyclic_edges() -> Result<(), DiffError> {
+        let n1 = NodeDef::Table { name: "T1", ast_hash: "h1", indexes: vec![] };
+        let n2 = NodeDef::Table { name: "T2", ast_hash: "h2", indexes: vec![] };
+
+        let graph = SchemaGraph {
+            nodes: vec![n1, n2],
+            adjacency_list: vec![
+                vec![DirectedEdge {
+                    to_node: SchemaNodeId(1),
+                    edge_type: EdgeType::ForeignKey { constraint_name: "fk1", is_cyclic: false },
+                }],
+                vec![DirectedEdge {
+                    to_node: SchemaNodeId(0),
+                    edge_type: EdgeType::ForeignKey { constraint_name: "fk2", is_cyclic: false },
+                }],
+            ],
+        };
+
+        let ledger = LineageLedger;
+        let differ = GraphDiffer { current: &graph, target: &graph, lineage: &ledger };
+
+        let plan = differ.compute_plan()?;
+
+        assert!(plan
+            .alters_phase_4
+            .iter()
+            .any(|m| matches!(m, SchemaMutation::CyclicSuperNode { .. })));
+        Ok(())
+    }
+
+    #[test]
+    fn test_sort_rename_chain_complex() {
+        let graph = SchemaGraph { nodes: vec![], adjacency_list: vec![] };
+        let ledger = LineageLedger;
+        let differ = GraphDiffer { current: &graph, target: &graph, lineage: &ledger };
+
+        let chain = vec![
+            SchemaMutation::RenameTable { old: "B".to_string(), new: "C".to_string() },
+            SchemaMutation::RenameTable { old: "A".to_string(), new: "B".to_string() },
+            SchemaMutation::DropTable("X"),
+        ];
+
+        let sorted = differ.sort_rename_chain(chain);
+        assert_eq!(sorted.len(), 3);
+        assert!(matches!(sorted.first(), Some(&SchemaMutation::DropTable("X"))));
+    }
+
+    #[test]
+    fn test_find_columns_using_enum_deep() -> Result<(), DiffError> {
+        let target_graph = SchemaGraph {
+            nodes: vec![e("MyEnum", &["X"]), t("MyTable")],
+            adjacency_list: vec![
+                vec![],
+                vec![DirectedEdge {
+                    to_node: SchemaNodeId(0),
+                    edge_type: EdgeType::TypeDependency { column_name: "my_col" },
+                }],
+            ],
+        };
+        // By changing the variants, we force a ShadowSwapEnum
+        let current_graph = SchemaGraph {
+            nodes: vec![
+                e("MyEnum", &["X", "Y"]), // Variant removed
+                t("MyTable"),
+            ],
+            adjacency_list: vec![
+                vec![],
+                vec![DirectedEdge {
+                    to_node: SchemaNodeId(0),
+                    edge_type: EdgeType::TypeDependency { column_name: "my_col" },
+                }],
+            ],
+        };
+        let ledger = LineageLedger;
+        let differ =
+            GraphDiffer { current: &current_graph, target: &target_graph, lineage: &ledger };
+
+        let plan = differ.compute_plan()?;
+
+        let mut affected_found = false;
+        for m in &plan.alters_phase_4 {
+            if let SchemaMutation::ShadowSwapEnum { affected_columns, .. } = m {
+                if affected_columns.contains(&("MyTable", "my_col")) {
+                    affected_found = true;
+                }
+            }
+        }
+        assert!(affected_found);
+        Ok(())
+    }
+
+    #[test]
+    fn test_variants_additive_edge_cases() {
+        let graph = SchemaGraph { nodes: vec![], adjacency_list: vec![] };
+        let ledger = LineageLedger;
+        let differ = GraphDiffer { current: &graph, target: &graph, lineage: &ledger };
+
+        assert!(differ.variants_are_additive(&["A"], &["A", "B", "C"]));
+        assert!(differ.variants_are_additive(&["A", "B"], &["B", "A"]));
+        assert!(!differ.variants_are_additive(&["A"], &[]));
+    }
+
+    #[test]
+    fn test_is_node_actually_dropped_hash() {
+        let current_graph =
+            SchemaGraph { nodes: vec![t("SomeTable")], adjacency_list: vec![vec![]] };
+        let ledger = LineageLedger;
+        let differ =
+            GraphDiffer { current: &current_graph, target: &current_graph, lineage: &ledger };
+        assert!(!differ.is_node_actually_dropped(SchemaNodeId(0)));
     }
 }
