@@ -78,6 +78,7 @@ jobs:
         run: |
           # 🛡️ Dedicated target-dir to prevent Nightly/Stable cache corruption!
           cargo +nightly fuzz run fuzz_ast_parser \
+            --target x86_64-unknown-linux-gnu \
             --target-dir=target/fuzz_cache \
             -- -max_total_time=60
 

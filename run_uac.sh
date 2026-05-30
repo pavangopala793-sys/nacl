@@ -28,6 +28,7 @@ cargo bench --workspace --all-targets
 echo "=> Bounded libFuzzer Chaos Attack"
 cargo +nightly install cargo-fuzz --version 0.12.0
 cargo +nightly fuzz run fuzz_ast_parser \
+  --target x86_64-unknown-linux-gnu \
   --target-dir=target/fuzz_cache \
   -- -max_total_time=60
 
