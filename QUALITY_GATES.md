@@ -42,6 +42,10 @@ The codebase has a hard ceiling on minimum code coverage.
 - `libFuzzer` runs against parsers (e.g., `fuzz_ast_parser`) via Nightly Rust to capture edge-case memory or panic faults.
 - **Command**: `cargo +nightly fuzz run fuzz_ast_parser --target x86_64-unknown-linux-gnu --target-dir=target/fuzz_cache -- -max_total_time=60`
 
+## 8. Architectural Security Review
+Automated quality gates cannot catch domain-specific business logic flaws or architectural security vulnerabilities. 
+- **Requirement**: Threat modeling and domain-specific architectural reviews should be done by the agent after completing writing code, before pushing any changes.
+
 ---
 **Checklist before committing changes:**
 - [ ] Did I avoid `unwrap()`, `expect()`, `panic!()`, and slice indexing (e.g., `array[i]`)?
@@ -49,3 +53,4 @@ The codebase has a hard ceiling on minimum code coverage.
 - [ ] Is test coverage well above the required threshold?
 - [ ] Is the code correctly formatted?
 - [ ] Did I verify `cargo clippy` without any warnings?
+- [ ] Did I perform a threat modeling and domain-specific architectural review of the changes?
