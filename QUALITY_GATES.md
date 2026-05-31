@@ -47,10 +47,11 @@ Automated quality gates cannot catch domain-specific business logic flaws or arc
 - **Requirement**: Threat modeling and domain-specific architectural reviews should be done by the agent after completing writing code, before pushing any changes.
 
 ---
-**Checklist before committing changes:**
+**Checklist before committing and pushing changes:**
 - [ ] Did I avoid `unwrap()`, `expect()`, `panic!()`, and slice indexing (e.g., `array[i]`)?
 - [ ] Does `cargo test` pass?
 - [ ] Is test coverage well above the required threshold?
 - [ ] Is the code correctly formatted?
 - [ ] Did I verify `cargo clippy` without any warnings?
 - [ ] Did I perform a threat modeling and domain-specific architectural review of the changes?
+- [ ] Did I locally execute and verify that all quality gates pass before pushing changes?
