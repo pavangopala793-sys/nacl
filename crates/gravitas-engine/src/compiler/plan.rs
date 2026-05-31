@@ -35,19 +35,20 @@ impl ExecutionPlan {
         }
 
         // UAC COMPLIANCE: Linear memory allocation.
-        // We pre-allocate a String buffer to avoid heap fragmentation
+        // We pre-allocate a String buffer using with_capacity to avoid heap fragmentation
         // caused by iterative string concatenation.
         //
         // PRD COMPLIANCE: Strict 2-second lock timeout prepended to prevent
         // production reader queue backlogs during migrations.
-        let mut script = String::from("BEGIN;\nSET lock_timeout = '2s';\n\n");
+        let mut script = String::with_capacity(1024);
+        script.push_str(&dialect.begin_transaction());
 
         for mutation in &self.mutations {
             script.push_str(&mutation.compile(dialect));
             script.push('\n');
         }
 
-        script.push_str("\nCOMMIT;\n");
+        script.push_str(&dialect.commit_transaction());
         script
     }
 }

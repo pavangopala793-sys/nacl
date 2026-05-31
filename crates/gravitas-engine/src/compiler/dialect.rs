@@ -15,6 +15,12 @@ pub trait DialectTranslator {
 
     #[must_use]
     fn quote_identifier(&self, ident: &str) -> String;
+
+    #[must_use]
+    fn begin_transaction(&self) -> String;
+
+    #[must_use]
+    fn commit_transaction(&self) -> String;
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -35,6 +41,14 @@ impl DialectTranslator for PostgresDialect {
     fn quote_identifier(&self, ident: &str) -> String {
         let escaped = ident.replace('"', "\"\"");
         format!("\"{escaped}\"")
+    }
+
+    fn begin_transaction(&self) -> String {
+        String::from("BEGIN;\nSET lock_timeout = '2s';\n\n")
+    }
+
+    fn commit_transaction(&self) -> String {
+        String::from("\nCOMMIT;\n")
     }
 }
 
