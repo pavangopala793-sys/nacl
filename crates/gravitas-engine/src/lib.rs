@@ -79,7 +79,9 @@ pub mod error;
 pub mod governance;
 pub mod scheduler;
 pub mod compiler {
+    pub mod dialect;
     pub mod graph;
+    pub mod mutation;
     pub mod parser;
     pub mod tokenizer;
 }
