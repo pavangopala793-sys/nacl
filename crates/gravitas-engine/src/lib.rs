@@ -28,12 +28,35 @@ impl<S: StorageAbstraction> GravitasEngine<S> {
     }
 }
 
+use gravitas_sal::executor::DdlExecutor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Arc;
+
+pub struct LyrivaEngine {
+    executor: Arc<dyn DdlExecutor>,
+}
+
+impl LyrivaEngine {
+    pub fn new(executor: Arc<dyn DdlExecutor>) -> Self {
+        Self { executor }
+    }
+
+    /// Receives the generated AST plan, compiles it to Dialect, and fires to physical storage.
+    pub async fn apply_plan(&self, compiled_sql: &str) -> Result<(), String> {
+        // Enforce the 2000ms (2-second) standard constraint mandated by the PRD
+        self.executor
+            .execute_mutation(compiled_sql, 2000)
+            .await
+            .map_err(|e| format!("Lyriva Governance Gateway triggered rollback: {e:?}"))?;
+
+        Ok(())
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct LineageLedger {

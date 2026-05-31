@@ -18,7 +18,8 @@
 // gravitas-cli: Human/Agent entrypoint, command-line arguments, terminal formatting.
 
 mod bootstrap;
-mod commands;
+pub mod commands;
+pub mod pool;
 
 use clap::{Parser, Subcommand};
 
