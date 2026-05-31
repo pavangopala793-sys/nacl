@@ -1,0 +1,102 @@
+//! Deterministic Execution Plan Module.
+//!
+//! Orchestrates a sequence of logical schema mutations and compiles them
+//! into a unified, transaction-safe database script with strict lock bounding.
+
+use super::dialect::DialectTranslator;
+use super::mutation::{DdlCompiler, SchemaMutation};
+
+/// A sequential ledger of operations required to transition a database
+/// from its current state to the desired topological graph state.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ExecutionPlan {
+    mutations: Vec<SchemaMutation>,
+}
+
+impl ExecutionPlan {
+    /// Initializes an empty execution plan.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { mutations: Vec::new() }
+    }
+
+    /// Appends a mutation to the end of the execution sequence.
+    pub fn push(&mut self, mutation: SchemaMutation) {
+        self.mutations.push(mutation);
+    }
+
+    /// Compiles the execution plan into a single, transactional SQL string.
+    ///
+    /// Requires a specific `DialectTranslator` to ensure dialect-safe compilation.
+    #[must_use]
+    pub fn compile_transaction<D: DialectTranslator>(&self, dialect: &D) -> String {
+        if self.mutations.is_empty() {
+            return String::new();
+        }
+
+        // UAC COMPLIANCE: Linear memory allocation.
+        // We pre-allocate a String buffer using with_capacity to avoid heap fragmentation
+        // caused by iterative string concatenation.
+        //
+        // PRD COMPLIANCE: Strict 2-second lock timeout prepended to prevent
+        // production reader queue backlogs during migrations.
+        let mut script = String::with_capacity(1024);
+        script.push_str(&dialect.begin_transaction());
+
+        for mutation in &self.mutations {
+            script.push_str(&mutation.compile(dialect));
+            script.push('\n');
+        }
+
+        script.push_str(&dialect.commit_transaction());
+        script
+    }
+}
+
+// -----------------------------------------------------------------------------
+// IN-FILE UAC VERIFICATION SUITE
+// -----------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compiler::dialect::{ColumnType, PostgresDialect};
+
+    #[test]
+    fn test_empty_plan_compiles_to_empty_string() {
+        let plan = ExecutionPlan::new();
+        let dialect = PostgresDialect;
+        assert_eq!(plan.compile_transaction(&dialect), "");
+    }
+
+    #[test]
+    fn test_transactional_compilation_sequence_with_lock_timeout() {
+        let mut plan = ExecutionPlan::new();
+        let dialect = PostgresDialect;
+
+        // 1. Create the table
+        plan.push(SchemaMutation::CreateTable { name: String::from("users") });
+
+        // 2. Add a column (safely relying on the table's existence)
+        plan.push(SchemaMutation::AddColumn {
+            table_name: String::from("users"),
+            column_name: String::from("email"),
+            data_type: ColumnType::String(Some(255)),
+        });
+
+        let script = plan.compile_transaction(&dialect);
+
+        // UAC COMPLIANCE: Validating the exact string output,
+        // ensuring the BEGIN block and lock timeout are properly positioned.
+        let expected_script = "\
+BEGIN;
+SET lock_timeout = '2s';
+
+CREATE TABLE \"users\" ();
+ALTER TABLE \"users\" ADD COLUMN \"email\" VARCHAR(255);
+
+COMMIT;
+";
+        assert_eq!(script, expected_script);
+    }
+}
