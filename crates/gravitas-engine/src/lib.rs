@@ -83,6 +83,7 @@ pub mod compiler {
     pub mod graph;
     pub mod mutation;
     pub mod parser;
+    pub mod plan;
     pub mod tokenizer;
 }
 
