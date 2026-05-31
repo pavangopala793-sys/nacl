@@ -1,7 +1,2 @@
-Title: GRAV-007 · Zero-Allocation LL(1) AST Arena Parser
-Description: 1. The Architectural Objective
-Construct an Abstract Syntax Tree (AST) from the lexical token stream.
-The Gravitas System Invariants:
-Injective Mapping (Theorem 8.8): The parser must strictly map valid declarative syntax (schema.infra) to a deterministic, acyclic in-memory graph.
-Data-Oriented Design (Zero Heap Pointers): The parser must strictly avoid recursive Box<Node> pointers to preserve L1 CPU cache locality. The AST must be constructed within a single, contiguous memory vector (AstArena), connected via 32-bit integer indices (NodeId).
-Zero-Panic UAC & Fuzzer Resilience: The parser must never panic. It must be immune to stack-overflows (depth guards), Out-of-Memory crashes (error accumulation caps), indexing panics (strict .get() usage), and memory-index wrapping (safe u32 casting).
+Title: GRAV-{paddedNum} Ticket
+Description: 

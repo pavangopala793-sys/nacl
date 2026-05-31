@@ -1,4 +1,3 @@
-
 name: UAC - User Acceptance Crypt
 
 on:
@@ -16,16 +15,26 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 🛡️ Cryptographic SHA Pinning for all Actions
       - name: Checkout Source Control
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Initialize Stable Compiler Frame
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           components: clippy, rustfmt
 
       - name: Stateful Cargo Optimization Cache
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@54e2af0a8339c0435fa1de94002eab349a2f15ef # v2.7.3
+
+      # 🛡️ Enforce the deny.toml rules against Supply Chain Poisoning
+      - name: Fetch Pre-Compiled Tooling (Zero-Compile Delay)
+        uses: taiki-e/install-action@50b4a718b59c718df4ef27a3b445f86cd57b9f00 # v2
+        with:
+          tool: cargo-deny
+
+      - name: 🔒 [SECURITY] Enforce Cryptographic Dependency Graph (cargo-deny)
+        run: cargo deny check advisories bans licenses sources
 
       - name: ⚙️ Verify Code Style & Formatting
         run: cargo fmt --all -- --check
@@ -35,7 +44,7 @@ jobs:
 
       - name: 🛡️ [SAFETY] Enforce Hard Memory Invariants via Static Analysis
         run: |
-          # 🚨 ZERO-PANIC BOUNDARY: If any unwrap, expect, or array index is found, the build fails.
+          # 🚨 ZERO-PANIC BOUNDARY: Strict enforcement of Result/Option paradigms.
           cargo clippy --workspace --all-targets --locked -- \
             -D warnings \
             -D clippy::indexing_slicing \
@@ -44,39 +53,42 @@ jobs:
             -D clippy::panic \
             -A clippy::needless_return
 
-      - name: 🧪 [GRAV-003 to GRAV-007] Execute Unified Workspace Test Suite
+      - name: 🧪 [GRAV-003 to GRAV-008] Execute Unified Workspace Test Suite
         run: cargo test --workspace --all-targets --locked
 
       - name: ⏱️ [PERF-003] Enforce L1 Cache Locality & Execution Velocity
-        run: |
-          # Verifies that Data-Oriented Design constraints hold (AstNode <= 32 bytes)
-          cargo bench --workspace --all-targets
+        run: cargo bench --workspace --all-targets
 
       - name: Initialize Nightly Compiler (For libFuzzer)
-        uses: dtolnay/rust-toolchain@nightly
+        uses: dtolnay/rust-toolchain@5b842231ba77f5c045dba54ac5560fed2db780e2 # nightly
+        with:
+          # 🛡️ Ensure LLVM coverage tools are physically present
+          components: llvm-tools-preview 
+
+      # 🛡️ THE FIX: Immutable Binary Provisioning
+      - name: 🔒 Provision Immutable Fuzzer Binary
+        uses: taiki-e/install-action@3e3b2689562788ff0688ff66465875746ff47e73 # v2.38.6
+        with:
+          tool: cargo-fuzz@0.12.0
 
       - name: 🦠 [SECURITY] Bounded libFuzzer Chaos Attack
         run: |
-          # Proves mathematical resilience against adversarial memory payloads (GRAV-007)
-          cargo +nightly install cargo-fuzz
-          
-          # Executes a 60-second bit-flipping chaos attack against the AST Parser. 
-          # If it crashes, OOMs, or hangs, the PR is rejected.
-          cargo +nightly fuzz run fuzz_ast_parser -- -max_total_time=60
+          # 🛡️ Dedicated target-dir to prevent Nightly/Stable cache corruption!
+          cargo +nightly fuzz run fuzz_ast_parser \
+            --target x86_64-unknown-linux-gnu \
+            --target-dir=target/fuzz_cache \
+            -- -max_total_time=60
 
-      - name: 🚀 [GRAV-002] E2E Simulation - Sandboxed Idempotency Guard Verification
+      - name: 🚀 [GRAV-002] E2E Simulation - Sandboxed Idempotency Guard
         run: |
-          # Provision a completely isolated execution layer to prevent source-root contamination
           mkdir -p target/e2e_sandbox
           cd target/e2e_sandbox
-          
-          echo "Executing initial sandboxed workspace generation pass..."
           ../../target/debug/gravitas-cli init
           
-          echo "Executing secondary initialization to assert conflict trap..."
           if ! ../../target/debug/gravitas-cli init 2> err.log; then
             echo "CLI successfully intercepted and blocked duplicate initialization."
             cat err.log
+            # 🛡️ THE FIX: Strictly assert the exact error message
             grep -q "Error: Workspace files already exist" err.log
           else
             echo "CRITICAL UAC ENFORCEMENT FAILURE: CLI permitted unforced workspace layout overwrite."
@@ -89,6 +101,3 @@ jobs:
           echo "Attempting forced initialization override inside sandbox..."
           ../../target/debug/gravitas-cli init --force
           echo "Forced overwrite completed successfully. Strict UAC standards satisfied."
-
-
-

@@ -133,5 +133,16 @@ mod tests {
             }
         }
         assert!(BreakGlassScheduler::verify_temporal_bounds(&ledger).is_ok());
+
+        assert!(BreakGlassScheduler::extract_bypass_tag("@breakglass(ticket=\"  \")").is_none());
+    }
+
+    #[test]
+    fn test_error_displays_more() {
+        let err1 = LedgerError::EmergencyBypassTriggered { ticket_id: "T123".to_string() };
+        assert_eq!(err1.to_string(), "Emergency Bypass Triggered: Outage Ticket T123");
+
+        let err2 = LedgerError::RollbackExpired { ticket_id: "T123".to_string(), expired_at: 1000 };
+        assert_eq!(err2.to_string(), "Rollback Expired: Outage Ticket T123 has expired at 1000");
     }
 }
