@@ -46,6 +46,10 @@ The codebase has a hard ceiling on minimum code coverage.
 Automated quality gates cannot catch domain-specific business logic flaws or architectural security vulnerabilities. 
 - **Requirement**: Threat modeling and domain-specific architectural reviews should be done by the agent after completing writing code, before pushing any changes.
 
+## 9. Pre-Push Local Verification Mandate
+It is **MANDATORY** to verify all quality gates locally before pushing changes. 
+- **Requirement**: Whatever pipeline we are running in GitHub Actions (`ci.yml`, `uac.yml`, etc.) **must** all be executed in our local environment first. Only if they all pass locally should the code be pushed to GitHub.
+
 ---
 **Checklist before committing and pushing changes:**
 - [ ] Did I avoid `unwrap()`, `expect()`, `panic!()`, and slice indexing (e.g., `array[i]`)?
@@ -54,4 +58,5 @@ Automated quality gates cannot catch domain-specific business logic flaws or arc
 - [ ] Is the code correctly formatted?
 - [ ] Did I verify `cargo clippy` without any warnings?
 - [ ] Did I perform a threat modeling and domain-specific architectural review of the changes?
-- [ ] Did I locally execute and verify that all quality gates pass before pushing changes?
+- [ ] Are all pipeline checks from GitHub Actions executing locally?
+- [ ] Did all local quality gate checks pass successfully before pushing the code to GitHub?
