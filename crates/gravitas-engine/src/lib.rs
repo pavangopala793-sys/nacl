@@ -532,14 +532,18 @@ mod tests {
         assert!(ledger.epochs.last().unwrap().emergency_bypass.is_none());
     }
 
-    use gravitas_sal::executor::{DdlExecutor, ExecutorError};
     use async_trait::async_trait;
+    use gravitas_sal::executor::{DdlExecutor, ExecutorError};
 
     struct MockDdlExecutor;
 
     #[async_trait]
     impl DdlExecutor for MockDdlExecutor {
-        async fn execute_mutation(&self, sql_block: &str, lock_timeout_ms: u32) -> Result<(), ExecutorError> {
+        async fn execute_mutation(
+            &self,
+            sql_block: &str,
+            lock_timeout_ms: u32,
+        ) -> Result<(), ExecutorError> {
             if sql_block == "FAIL" {
                 return Err(ExecutorError::ExecutionAborted("Simulated failure".to_string()));
             }

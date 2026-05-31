@@ -31,8 +31,13 @@ impl DdlExecutor for PostgresExecutor {
         lock_timeout_ms: u32,
     ) -> Result<(), ExecutorError> {
         let upper_sql = sql_block.to_uppercase();
-        if upper_sql.contains("COMMIT") || upper_sql.contains("ROLLBACK") || upper_sql.contains("BEGIN") {
-            return Err(ExecutorError::ExecutionAborted("Transaction control keywords are forbidden in AI payload".to_string()));
+        if upper_sql.contains("COMMIT")
+            || upper_sql.contains("ROLLBACK")
+            || upper_sql.contains("BEGIN")
+        {
+            return Err(ExecutorError::ExecutionAborted(
+                "Transaction control keywords are forbidden in AI payload".to_string(),
+            ));
         }
 
         // 1. Acquire a connection safely from the pool
@@ -46,7 +51,10 @@ impl DdlExecutor for PostgresExecutor {
             .map_err(|e| ExecutorError::ConnectionFailed(e.to_string()))?;
 
         // 3. THE AGENTIC FIREWALL: Enforce strict temporal locks and compute bounds
-        let timeout_cmd = format!("SET LOCAL lock_timeout = '{0}ms'; SET LOCAL statement_timeout = '{0}ms';", lock_timeout_ms);
+        let timeout_cmd = format!(
+            "SET LOCAL lock_timeout = '{0}ms'; SET LOCAL statement_timeout = '{0}ms';",
+            lock_timeout_ms
+        );
         transaction.batch_execute(&timeout_cmd).await.map_err(|e| {
             ExecutorError::ExecutionAborted(format!("Timeout configuration failed: {}", e))
         })?;
@@ -73,8 +81,15 @@ mod tests {
 
     #[tokio::test]
     async fn test_forbidden_transaction_keywords() {
-        let pool = PostgresExecutor::new("postgres://postgres:postgres@localhost:5432/postgres", 1).unwrap();
-        let err = pool.execute_mutation("SELECT 1; COMMIT; DROP TABLE users;", 100).await.unwrap_err();
-        assert_eq!(err, ExecutorError::ExecutionAborted("Transaction control keywords are forbidden in AI payload".to_string()));
+        let pool = PostgresExecutor::new("postgres://postgres:postgres@localhost:5432/postgres", 1)
+            .unwrap();
+        let err =
+            pool.execute_mutation("SELECT 1; COMMIT; DROP TABLE users;", 100).await.unwrap_err();
+        assert_eq!(
+            err,
+            ExecutorError::ExecutionAborted(
+                "Transaction control keywords are forbidden in AI payload".to_string()
+            )
+        );
     }
 }
