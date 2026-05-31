@@ -1,6 +1,9 @@
 use async_trait::async_trait;
 use deadpool_postgres::{Config, ManagerConfig, Pool, RecyclingMethod, Runtime};
 use gravitas_sal::executor::{DdlExecutor, ExecutorError};
+use sqlparser::ast::Statement;
+use sqlparser::dialect::PostgreSqlDialect;
+use sqlparser::parser::Parser;
 use tokio_postgres::NoTls;
 
 pub struct PostgresExecutor {
@@ -30,14 +33,22 @@ impl DdlExecutor for PostgresExecutor {
         sql_block: &str,
         lock_timeout_ms: u32,
     ) -> Result<(), ExecutorError> {
-        let upper_sql = sql_block.to_uppercase();
-        if upper_sql.contains("COMMIT")
-            || upper_sql.contains("ROLLBACK")
-            || upper_sql.contains("BEGIN")
-        {
-            return Err(ExecutorError::ExecutionAborted(
-                "Transaction control keywords are forbidden in AI payload".to_string(),
-            ));
+        let dialect = PostgreSqlDialect {};
+        let ast = Parser::parse_sql(&dialect, sql_block).map_err(|e| {
+            ExecutorError::ExecutionAborted(format!("Failed to parse SQL payload: {}", e))
+        })?;
+
+        for stmt in ast {
+            match stmt {
+                Statement::Commit { .. }
+                | Statement::Rollback { .. }
+                | Statement::StartTransaction { .. } => {
+                    return Err(ExecutorError::ExecutionAborted(
+                        "Transaction control keywords are forbidden in AI payload".to_string(),
+                    ));
+                }
+                _ => {}
+            }
         }
 
         // 1. Acquire a connection safely from the pool
@@ -91,5 +102,17 @@ mod tests {
                 "Transaction control keywords are forbidden in AI payload".to_string()
             )
         );
+    }
+
+    #[tokio::test]
+    async fn test_allowed_substrings_in_identifiers() {
+        let pool = PostgresExecutor::new("postgres://postgres:postgres@localhost:5432/postgres", 1)
+            .unwrap();
+        // This fails at connection time, not at the validation step, which means validation passed!
+        let err = pool
+            .execute_mutation("CREATE TABLE commit_log (is_committed BOOLEAN);", 100)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExecutorError::ConnectionFailed(_)));
     }
 }
