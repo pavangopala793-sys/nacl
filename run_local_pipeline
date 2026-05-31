@@ -3,25 +3,99 @@ set -e
 
 echo "==========================================="
 echo "   Running Local Pipeline Validation       "
-echo "   (Running natively since Docker/act      "
-echo "    is unavailable on this machine)        "
+echo "   (1:1 Emulation of GitHub Actions)       "
 echo "==========================================="
 
-echo "[1/4] Running Format Check..."
+# Ensure required cargo tools are installed
+echo "Checking and installing required cargo tools..."
+if ! command -v cargo-deny &> /dev/null; then cargo install --locked cargo-deny; fi
+if ! command -v cargo-audit &> /dev/null; then cargo install cargo-audit; fi
+if ! command -v cargo-llvm-cov &> /dev/null; then cargo install cargo-llvm-cov; fi
+if ! command -v cargo-fuzz &> /dev/null; then cargo install cargo-fuzz; fi
+
+# Ensure nightly toolchain is available for fuzzing
+rustup toolchain install nightly
+rustup component add llvm-tools-preview --toolchain nightly
+rustup component add llvm-tools-preview --toolchain stable
+
+echo "-------------------------------------------"
+echo " 1. Security & Supply Chain (cargo deny)   "
+echo "-------------------------------------------"
+cargo deny check advisories bans licenses sources
+
+echo "-------------------------------------------"
+echo " 2. Vulnerability Audit (cargo audit)      "
+echo "-------------------------------------------"
+cargo audit
+
+echo "-------------------------------------------"
+echo " 3. Code Formatting (cargo fmt)            "
+echo "-------------------------------------------"
 cargo fmt --all -- --check
 
-echo "[2/4] Running Clippy Lints..."
-cargo clippy --workspace --all-targets --locked -- -D warnings
+echo "-------------------------------------------"
+echo " 4. Build Workspace                        "
+echo "-------------------------------------------"
+cargo build --workspace --all-targets --locked
 
-echo "[3/4] Running Workspace Tests..."
+echo "-------------------------------------------"
+echo " 5. Strict Linting Gate (cargo clippy)     "
+echo "-------------------------------------------"
+cargo clippy --workspace --all-targets --locked -- \
+  -D warnings \
+  -D clippy::indexing_slicing \
+  -D clippy::unwrap_used \
+  -D clippy::expect_used \
+  -D clippy::panic \
+  -A clippy::needless_return
+
+echo "-------------------------------------------"
+echo " 6. Workspace Test Suite (cargo test)      "
+echo "-------------------------------------------"
 cargo test --workspace --all-targets --locked
 
-echo "[4/4] Checking Security Vulnerabilities..."
-if command -v cargo-deny &> /dev/null; then
-    cargo deny check advisories bans licenses sources
+echo "-------------------------------------------"
+echo " 7. Test Coverage Ceiling (cargo llvm-cov) "
+echo "-------------------------------------------"
+cargo llvm-cov --package gravitas-engine --all-features --fail-under-lines 90
+
+echo "-------------------------------------------"
+echo " 8. Performance & L1 Cache (cargo bench)   "
+echo "-------------------------------------------"
+cargo bench --workspace --all-targets
+
+echo "-------------------------------------------"
+echo " 9. Bounded Chaos Attack (cargo fuzz)      "
+echo "-------------------------------------------"
+# Dedicated target-dir to prevent Nightly/Stable cache corruption!
+cargo +nightly fuzz run fuzz_ast_parser \
+  --target x86_64-unknown-linux-gnu \
+  --target-dir=target/fuzz_cache \
+  -- -max_total_time=60
+
+echo "-------------------------------------------"
+echo " 10. E2E Sandbox - Idempotency Guard       "
+echo "-------------------------------------------"
+mkdir -p target/e2e_sandbox
+cd target/e2e_sandbox
+../../target/debug/gravitas-cli init
+
+if ! ../../target/debug/gravitas-cli init 2> err.log; then
+  echo "CLI successfully intercepted and blocked duplicate initialization."
+  cat err.log
+  grep -q "Error: Workspace files already exist" err.log
 else
-    echo "⚠️  cargo-deny is not installed. Skipping. Install with: cargo install --locked cargo-deny"
+  echo "CRITICAL UAC ENFORCEMENT FAILURE: CLI permitted unforced workspace layout overwrite."
+  exit 1
 fi
+
+echo "-------------------------------------------"
+echo " 11. E2E Sandbox - Force Overwrite Test    "
+echo "-------------------------------------------"
+echo "Attempting forced initialization override inside sandbox..."
+../../target/debug/gravitas-cli init --force
+echo "Forced overwrite completed successfully. Strict UAC standards satisfied."
+cd ../../
 
 echo "==========================================="
 echo "✅ Local pipeline validation completed successfully!"
