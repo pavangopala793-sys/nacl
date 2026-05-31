@@ -531,4 +531,37 @@ mod tests {
         assert!(ledger.commit_epoch(schema2, vec![], BTreeMap::new(), None).is_ok());
         assert!(ledger.epochs.last().unwrap().emergency_bypass.is_none());
     }
+
+    use gravitas_sal::executor::{DdlExecutor, ExecutorError};
+    use async_trait::async_trait;
+
+    struct MockDdlExecutor;
+
+    #[async_trait]
+    impl DdlExecutor for MockDdlExecutor {
+        async fn execute_mutation(&self, sql_block: &str, lock_timeout_ms: u32) -> Result<(), ExecutorError> {
+            if sql_block == "FAIL" {
+                return Err(ExecutorError::ExecutionAborted("Simulated failure".to_string()));
+            }
+            assert_eq!(lock_timeout_ms, 2000);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_lyriva_engine_apply_plan_success() {
+        let executor = std::sync::Arc::new(MockDdlExecutor);
+        let engine = LyrivaEngine::new(executor);
+        let result = engine.apply_plan("CREATE TABLE valid;").await;
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_lyriva_engine_apply_plan_failure() {
+        let executor = std::sync::Arc::new(MockDdlExecutor);
+        let engine = LyrivaEngine::new(executor);
+        let result = engine.apply_plan("FAIL").await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Lyriva Governance Gateway triggered rollback"));
+    }
 }
