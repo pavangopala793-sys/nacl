@@ -15,4 +15,5 @@ sqlx = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 thiserror = "2.0.18"
+async-trait = "0.1.89"
 

@@ -1,5 +1,7 @@
 // gravitas-sal: Storage Abstraction Layer (SAL) containing abstract traits and mock virtualization boundaries.
 
+pub mod executor;
+
 use std::borrow::Cow;
 
 #[derive(Debug, thiserror::Error)]

@@ -28,12 +28,35 @@ impl<S: StorageAbstraction> GravitasEngine<S> {
     }
 }
 
+use gravitas_sal::executor::DdlExecutor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::Arc;
+
+pub struct LyrivaEngine {
+    executor: Arc<dyn DdlExecutor>,
+}
+
+impl LyrivaEngine {
+    pub fn new(executor: Arc<dyn DdlExecutor>) -> Self {
+        Self { executor }
+    }
+
+    /// Receives the generated AST plan, compiles it to Dialect, and fires to physical storage.
+    pub async fn apply_plan(&self, compiled_sql: &str) -> Result<(), String> {
+        // Enforce the 2000ms (2-second) standard constraint mandated by the PRD
+        self.executor
+            .execute_mutation(compiled_sql, 2000)
+            .await
+            .map_err(|e| format!("Lyriva Governance Gateway triggered rollback: {e:?}"))?;
+
+        Ok(())
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct LineageLedger {
@@ -507,5 +530,42 @@ mod tests {
         let schema2 = r#"@break_glass_emergency_bypass = OUTAGE"#;
         assert!(ledger.commit_epoch(schema2, vec![], BTreeMap::new(), None).is_ok());
         assert!(ledger.epochs.last().unwrap().emergency_bypass.is_none());
+    }
+
+    use async_trait::async_trait;
+    use gravitas_sal::executor::{DdlExecutor, ExecutorError};
+
+    struct MockDdlExecutor;
+
+    #[async_trait]
+    impl DdlExecutor for MockDdlExecutor {
+        async fn execute_mutation(
+            &self,
+            sql_block: &str,
+            lock_timeout_ms: u32,
+        ) -> Result<(), ExecutorError> {
+            if sql_block == "FAIL" {
+                return Err(ExecutorError::ExecutionAborted("Simulated failure".to_string()));
+            }
+            assert_eq!(lock_timeout_ms, 2000);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_lyriva_engine_apply_plan_success() {
+        let executor = std::sync::Arc::new(MockDdlExecutor);
+        let engine = LyrivaEngine::new(executor);
+        let result = engine.apply_plan("CREATE TABLE valid;").await;
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_lyriva_engine_apply_plan_failure() {
+        let executor = std::sync::Arc::new(MockDdlExecutor);
+        let engine = LyrivaEngine::new(executor);
+        let result = engine.apply_plan("FAIL").await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Lyriva Governance Gateway triggered rollback"));
     }
 }

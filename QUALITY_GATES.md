@@ -42,10 +42,28 @@ The codebase has a hard ceiling on minimum code coverage.
 - `libFuzzer` runs against parsers (e.g., `fuzz_ast_parser`) via Nightly Rust to capture edge-case memory or panic faults.
 - **Command**: `cargo +nightly fuzz run fuzz_ast_parser --target x86_64-unknown-linux-gnu --target-dir=target/fuzz_cache -- -max_total_time=60`
 
+## 8. Architectural Security Review
+Automated quality gates cannot catch domain-specific business logic flaws or architectural security vulnerabilities. 
+- **Requirement**: Threat modeling and domain-specific architectural reviews should be done by the agent after completing writing code, before pushing any changes.
+
+## 9. Pre-Push Local Verification Mandate
+It is **MANDATORY** to verify all quality gates locally before pushing changes. 
+- **Requirement**: Whatever pipeline we are running in GitHub Actions (`ci.yml`, `uac.yml`, etc.) **must** all be executed in our local environment first. Only if they all pass locally should the code be pushed to GitHub.
+
+## 10. AI Review Pipeline Mocking (`ai_review.yml`)
+Before pushing any changes, the AI agent must mock the `ai_review.yml` pipeline locally by adopting a strict AI Reviewer persona.
+- **Requirement**: The agent must rigorously review its own code for architectural flaws, security holes, and business logic issues.
+- **Protocol**: If the self-review uncovers any issues, the agent must fix them, re-run all local quality gates (Step 9), and perform the review again. The code can only be pushed to GitHub when the AI Reviewer persona explicitly marks the review as **SUCCESSFUL**.
+
 ---
-**Checklist before committing changes:**
+**Checklist before committing and pushing changes:**
 - [ ] Did I avoid `unwrap()`, `expect()`, `panic!()`, and slice indexing (e.g., `array[i]`)?
 - [ ] Does `cargo test` pass?
 - [ ] Is test coverage well above the required threshold?
 - [ ] Is the code correctly formatted?
 - [ ] Did I verify `cargo clippy` without any warnings?
+- [ ] Did I perform a threat modeling and domain-specific architectural review of the changes?
+- [ ] Are all pipeline checks from GitHub Actions executing locally?
+- [ ] Did all local quality gate checks pass successfully before pushing the code to GitHub?
+- [ ] Did I mock the `ai_review.yml` pipeline by adopting the AI Reviewer persona?
+- [ ] Did the AI Reviewer explicitly mark the self-review as SUCCESSFUL?
