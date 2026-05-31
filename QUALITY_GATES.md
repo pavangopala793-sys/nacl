@@ -50,6 +50,11 @@ Automated quality gates cannot catch domain-specific business logic flaws or arc
 It is **MANDATORY** to verify all quality gates locally before pushing changes. 
 - **Requirement**: Whatever pipeline we are running in GitHub Actions (`ci.yml`, `uac.yml`, etc.) **must** all be executed in our local environment first. Only if they all pass locally should the code be pushed to GitHub.
 
+## 10. AI Review Pipeline Mocking (`ai_review.yml`)
+Before pushing any changes, the AI agent must mock the `ai_review.yml` pipeline locally by adopting a strict AI Reviewer persona.
+- **Requirement**: The agent must rigorously review its own code for architectural flaws, security holes, and business logic issues.
+- **Protocol**: If the self-review uncovers any issues, the agent must fix them, re-run all local quality gates (Step 9), and perform the review again. The code can only be pushed to GitHub when the AI Reviewer persona explicitly marks the review as **SUCCESSFUL**.
+
 ---
 **Checklist before committing and pushing changes:**
 - [ ] Did I avoid `unwrap()`, `expect()`, `panic!()`, and slice indexing (e.g., `array[i]`)?
@@ -60,3 +65,5 @@ It is **MANDATORY** to verify all quality gates locally before pushing changes.
 - [ ] Did I perform a threat modeling and domain-specific architectural review of the changes?
 - [ ] Are all pipeline checks from GitHub Actions executing locally?
 - [ ] Did all local quality gate checks pass successfully before pushing the code to GitHub?
+- [ ] Did I mock the `ai_review.yml` pipeline by adopting the AI Reviewer persona?
+- [ ] Did the AI Reviewer explicitly mark the self-review as SUCCESSFUL?
