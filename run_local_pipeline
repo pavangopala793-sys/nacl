@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -e
+
+echo "==========================================="
+echo "   Running Local Pipeline Validation       "
+echo "==========================================="
+
+echo "[1/4] Running Format Check..."
+cargo fmt --all -- --check
+
+echo "[2/4] Running Clippy Lints..."
+cargo clippy --workspace --all-targets --locked -- -D warnings
+
+echo "[3/4] Running Workspace Tests..."
+cargo test --workspace --all-targets --locked
+
+echo "[4/4] Checking Security Vulnerabilities..."
+# Only run cargo deny if installed to prevent script failure if it's not present
+if command -v cargo-deny &> /dev/null; then
+    cargo deny check advisories bans licenses sources
+else
+    echo "⚠️  cargo-deny is not installed. Skipping. Install with: cargo install --locked cargo-deny"
+fi
+
+echo "==========================================="
+echo "✅ Local pipeline validation completed successfully!"
+echo "==========================================="
