@@ -76,6 +76,7 @@ cargo +nightly fuzz run fuzz_ast_parser \
 echo "-------------------------------------------"
 echo " 10. E2E Sandbox - Idempotency Guard       "
 echo "-------------------------------------------"
+rm -rf target/e2e_sandbox
 mkdir -p target/e2e_sandbox
 cd target/e2e_sandbox
 ../../target/debug/gravitas-cli init
