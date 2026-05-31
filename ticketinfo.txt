@@ -1,2 +1,4 @@
-Title: GRAV-{paddedNum} Ticket
-Description: 
+Title: GRAV-012 Ticket
+Description: The Terminal Interface & Execution CLI (Developer Experience)
+Epic: Phase 4 — Developer Experience (DX)
+Target Module: crates/gravitas-cli/Cargo.toml & crates/gravitas-cli/src/main.rs
