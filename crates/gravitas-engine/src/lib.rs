@@ -569,3 +569,70 @@ mod tests {
         assert!(result.unwrap_err().contains("Lyriva Governance Gateway triggered rollback"));
     }
 }
+use gravitas_sal::SalError;
+use crate::compiler::plan::ExecutionPlan;
+
+pub struct StatelessStorage;
+impl StorageAbstraction for StatelessStorage {
+    fn query(&self, _q: &str) -> Result<String, SalError> { Ok(String::new()) }
+}
+
+impl Default for GravitasEngine<StatelessStorage> {
+    fn default() -> Self {
+        Self { storage: StatelessStorage }
+    }
+}
+
+impl<S: StorageAbstraction> GravitasEngine<S> {
+    pub async fn plan(&self, source_code: &str) -> Result<ExecutionPlan, String> {
+        let tokens = crate::compiler::tokenizer::Tokenizer::new(source_code);
+        let mut tokens_vec = Vec::new();
+        let mut t = tokens;
+        while let Ok(Some(token)) = t.next_token() {
+            tokens_vec.push(token);
+        }
+        let mut parser = crate::compiler::parser::Parser::new(tokens_vec.clone().into_iter(), 100);
+        let root = parser.parse_expression(0).unwrap_or(crate::compiler::parser::NodeId(0));
+        let _res = parser.finish(vec![root]);
+        
+        let mut plan = ExecutionPlan::new();
+        
+        // Basic AST mapping: iterate tokens to find table and column definitions
+        let mut current_table: Option<String> = None;
+        let mut i = 0;
+        while i < tokens_vec.len() {
+            let kind = tokens_vec[i].kind;
+            
+            if kind == crate::compiler::tokenizer::TokenKind::Table {
+                if i + 1 < tokens_vec.len() {
+                    let next_kind = tokens_vec[i+1].kind;
+                    if next_kind == crate::compiler::tokenizer::TokenKind::StringLiteral || next_kind == crate::compiler::tokenizer::TokenKind::Identifier {
+                        let table_name = tokens_vec[i+1].lexeme.trim_matches('"').trim_matches('\'');
+                        plan.push(crate::compiler::mutation::SchemaMutation::CreateTable { name: table_name.to_string() });
+                        current_table = Some(table_name.to_string());
+                    }
+                }
+            } else if kind == crate::compiler::tokenizer::TokenKind::Column {
+                if let Some(ref tbl) = current_table {
+                    if i + 1 < tokens_vec.len() {
+                        let next_kind = tokens_vec[i+1].kind;
+                        if next_kind == crate::compiler::tokenizer::TokenKind::StringLiteral || next_kind == crate::compiler::tokenizer::TokenKind::Identifier {
+                            let col_name = tokens_vec[i+1].lexeme.trim_matches('"').trim_matches('\'');
+                            plan.push(crate::compiler::mutation::SchemaMutation::AddColumn {
+                                table_name: tbl.clone(),
+                                column_name: col_name.to_string(),
+                                data_type: crate::compiler::dialect::ColumnType::String(Some(255)), // Mock type for now
+                            });
+                        }
+                    }
+                }
+            } else if kind == crate::compiler::tokenizer::TokenKind::RightBrace {
+                current_table = None;
+            }
+            
+            i += 1;
+        }
+        
+        Ok(plan)
+    }
+}

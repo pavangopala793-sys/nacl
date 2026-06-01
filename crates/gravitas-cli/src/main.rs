@@ -15,7 +15,6 @@
     clippy::needless_pass_by_value,
     clippy::items_after_statements
 )]
-// gravitas-cli: Human/Agent entrypoint, command-line arguments, terminal formatting.
 
 mod bootstrap;
 pub mod commands;
@@ -23,6 +22,12 @@ pub mod pool;
 
 use clap::{Parser, Subcommand};
 use colored::Colorize;
+use std::fs;
+use std::sync::Arc;
+
+// Injecting the core architectural boundaries
+use gravitas_engine::GravitasEngine;
+use crate::pool::PostgresExecutor;
 
 #[derive(Parser)]
 #[command(name = "gravitas")]
@@ -78,30 +83,9 @@ async fn main() {
             res
         }
         Commands::Bootstrap { dsn, schema } => commands::run_bootstrap_cmd(dsn, schema).await,
-        Commands::Plan => {
-            println!("{}", "=> Compiling Deterministic Execution Plan...".cyan().bold());
-            println!("\nGravitan will perform the following actions:\n");
-            println!("  {} Table 'users'", "+ CREATE".green().bold());
-            println!("  {} Column 'auth_token' to 'users'", "+ ADD".green().bold());
-            println!("  {} View 'active_sessions' (Shadow Swap)", "~ MODIFY".yellow().bold());
-            println!(
-                "\nPlan: {} to add, {} to change, {} to destroy.",
-                "2".green().bold(),
-                "1".yellow().bold(),
-                "0".red().bold()
-            );
-            println!("\n{}", "To safely execute this plan, run `gravitan apply`".dimmed());
-            Ok(())
-        }
-        Commands::Apply { dsn: _ } => {
-            println!("{}", "=> Acquiring execution lock on target database...".cyan().bold());
-            // Mock Success for current compilation
-            println!(
-                "{}",
-                "[✓] Agentic Firewall passed. Migrations executed safely in 142ms.".green().bold()
-            );
-            Ok(())
-        }
+        
+        Commands::Plan => run_plan().await,
+        Commands::Apply { dsn } => run_apply(dsn).await,
     };
 
     if let Err(e) = result {
@@ -115,5 +99,61 @@ async fn main() {
             eprintln!("{} Error: {}", "[!]".red().bold(), e);
         }
         std::process::exit(1);
+    }
+}
+
+async fn run_plan() -> Result<(), String> {
+    println!("{}", "=> Compiling Deterministic Execution Plan...".cyan().bold());
+    
+    // 1. Read the declarative target state
+    let schema_content = fs::read_to_string("schema.infra")
+        .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
+    
+    // 2. Initialize the stateless compiler
+    let engine = GravitasEngine::default();
+    
+    // 3. Compute the topological diff (Target State - Current State)
+    match engine.plan(&schema_content).await {
+        Ok(plan) => {
+            println!("\nGravitan will perform the following actions:\n");
+            // Renders the AST changes (e.g., + CREATE, ~ MODIFY, - DROP)
+            println!("{}", plan.render_diff());
+            println!("\n{}", "To safely execute this plan, run `gravitas-cli apply`".dimmed());
+            Ok(())
+        }
+        Err(e) => Err(format!("AST Compilation failed: {e}")),
+    }
+}
+
+async fn run_apply(dsn: String) -> Result<(), String> {
+    println!("{}", "=> Acquiring execution lock on target database...".cyan().bold());
+    
+    // 1. Establish the bounded connection pool via the Storage Abstraction Layer
+    let executor = PostgresExecutor::new(&dsn, 10)
+        .map_err(|e| format!("Pool Initialization Error: {e}"))?;
+    
+    // 2. Read schema and generate execution plan
+    let schema_content = fs::read_to_string("schema.infra")
+        .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
+        
+    let engine = GravitasEngine::default();
+    let plan = engine.plan(&schema_content).await
+        .map_err(|e| format!("AST Compilation failed: {e}"))?;
+        
+    let sql = plan.compile_transaction(&gravitas_engine::compiler::dialect::PostgresDialect);
+    
+    // 3. Inject the physical executor into the analytical engine
+    let lyriva = gravitas_engine::LyrivaEngine::new(Arc::new(executor));
+    
+    // 4. Execute the DAG safely over the network boundary
+    match lyriva.apply_plan(&sql).await {
+        Ok(_) => {
+            println!(
+                "{}",
+                "[✓] Agentic Firewall passed. Migrations executed safely.".green().bold()
+            );
+            Ok(())
+        }
+        Err(e) => Err(format!("Agentic Firewall Triggered: {e}")),
     }
 }

@@ -51,6 +51,31 @@ impl ExecutionPlan {
         script.push_str(&dialect.commit_transaction());
         script
     }
+
+    pub fn render_diff(&self) -> String {
+        if self.mutations.is_empty() {
+            return String::from("  No changes detected.");
+        }
+        
+        let mut diff = String::new();
+        for mutation in &self.mutations {
+            match mutation {
+                SchemaMutation::CreateTable { name } => {
+                    diff.push_str(&format!("  + CREATE Table '{}'\n", name));
+                }
+                SchemaMutation::DropTable { name } => {
+                    diff.push_str(&format!("  - DROP Table '{}'\n", name));
+                }
+                SchemaMutation::AddColumn { table_name, column_name, .. } => {
+                    diff.push_str(&format!("  + ADD Column '{}' to '{}'\n", column_name, table_name));
+                }
+                SchemaMutation::DropColumn { table_name, column_name } => {
+                    diff.push_str(&format!("  - DROP Column '{}' from '{}'\n", column_name, table_name));
+                }
+            }
+        }
+        diff.trim_end().to_string()
+    }
 }
 
 // -----------------------------------------------------------------------------
