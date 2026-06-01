@@ -1,4 +1,4 @@
 Title: GRAV-012 Ticket
 Description: The Terminal Interface & Execution CLI (Developer Experience)
 Epic: Phase 4 — Developer Experience (DX)
-Target Module: crates/gravitas-cli/Cargo.toml & crates/gravitas-cli/src/main.rs
+Target Module: crates/lyriva-cli/Cargo.toml & crates/lyriva-cli/src/main.rs

@@ -1,5 +1,5 @@
 [package]
-name = "gravitas-cli"
+name = "lyriva-cli"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -10,8 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-gravitas-engine = { path = "../gravitas-engine" }
-gravitas-sal = { path = "../gravitas-sal" }
+lyriva-engine = { path = "../lyriva-engine" }
+lyriva-sal = { path = "../lyriva-sal" }
 tokio = { workspace = true }
 clap = { workspace = true }
 sqlx = { workspace = true }

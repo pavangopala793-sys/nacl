@@ -704,58 +704,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gravitas-cli"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "clap",
- "colored",
- "deadpool-postgres",
- "dotenvy",
- "gravitas-engine",
- "gravitas-sal",
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlparser",
- "sqlx",
- "tokio",
- "tokio-postgres",
-]
-
-[[package]]
-name = "gravitas-engine"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "ed25519-dalek",
- "gravitas-sal",
- "hex",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
-]
-
-[[package]]
-name = "gravitas-proto"
-version = "0.1.0"
-
-[[package]]
-name = "gravitas-sal"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "gravitas-proto",
- "serde",
- "sqlx",
- "thiserror 2.0.18",
- "tokio",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1082,6 +1030,58 @@ name = "log"
 version = "0.4.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "616ec5685824bcc94416c6d4a7a446eea774a31efd7062c8480ba6fd06d7a6e5"
+
+[[package]]
+name = "lyriva-cli"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "clap",
+ "colored",
+ "deadpool-postgres",
+ "dotenvy",
+ "hex",
+ "lyriva-engine",
+ "lyriva-sal",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlparser",
+ "sqlx",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "lyriva-engine"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "ed25519-dalek",
+ "hex",
+ "lyriva-sal",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
+name = "lyriva-proto"
+version = "0.1.0"
+
+[[package]]
+name = "lyriva-sal"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "lyriva-proto",
+ "serde",
+ "sqlx",
+ "thiserror 2.0.18",
+ "tokio",
+]
 
 [[package]]
 name = "md-5"

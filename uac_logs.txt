@@ -1,20 +1,20 @@
 === STARTING UAC PIPELINE ===
 => Verify Code Style & Formatting
 => Assert Clean Workspace DAG Compilation
-   Compiling gravitas-sal v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-sal)
+   Compiling lyriva-sal v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-sal)
    Compiling colored v2.2.0
    Compiling clap_builder v4.6.0
-   Compiling gravitas-engine v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-engine)
+   Compiling lyriva-engine v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-engine)
    Compiling clap v4.6.1
-   Compiling gravitas-cli v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-cli)
+   Compiling lyriva-cli v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-cli)
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.28s
 warning: the following packages contain code that will be rejected by a future version of Rust: sqlx-postgres v0.7.4
 note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
 => Enforce Hard Memory Invariants via Static Analysis
-    Checking gravitas-proto v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-proto)
-    Checking gravitas-sal v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-sal)
-    Checking gravitas-engine v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-engine)
-    Checking gravitas-cli v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-cli)
+    Checking lyriva-proto v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-proto)
+    Checking lyriva-sal v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-sal)
+    Checking lyriva-engine v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-engine)
+    Checking lyriva-cli v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-cli)
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.67s
 warning: the following packages contain code that will be rejected by a future version of Rust: sqlx-postgres v0.7.4
 note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
@@ -22,7 +22,7 @@ note: to see what the problems were, use the option `--future-incompat-report`, 
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
 warning: the following packages contain code that will be rejected by a future version of Rust: sqlx-postgres v0.7.4
 note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
-     Running unittests src/main.rs (target/debug/deps/gravitas_cli-5003e45476a4c4bc)
+     Running unittests src/main.rs (target/debug/deps/lyriva_cli-5003e45476a4c4bc)
 
 running 4 tests
 test bootstrap::tests::test_parse_index_columns ... ok
@@ -32,7 +32,7 @@ test pool::tests::test_allowed_substrings_in_identifiers ... ok
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running unittests src/lib.rs (target/debug/deps/gravitas_engine-450032155f22b388)
+     Running unittests src/lib.rs (target/debug/deps/lyriva_engine-450032155f22b388)
 
 running 79 tests
 test compiler::dialect::tests::test_pg_quote_identifier ... ok
@@ -117,29 +117,29 @@ test governance::tests::test_quorum_reaches_consensus ... ok
 
 test result: ok. 79 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
-     Running unittests src/lib.rs (target/debug/deps/gravitas_proto-1b53ea167c589958)
+     Running unittests src/lib.rs (target/debug/deps/lyriva_proto-1b53ea167c589958)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running unittests src/lib.rs (target/debug/deps/gravitas_sal-0f686ba680aa41d1)
+     Running unittests src/lib.rs (target/debug/deps/lyriva_sal-0f686ba680aa41d1)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 => Enforce L1 Cache Locality & Execution Velocity
-   Compiling gravitas-sal v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-sal)
+   Compiling lyriva-sal v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-sal)
    Compiling colored v2.2.0
    Compiling clap_builder v4.6.0
-   Compiling gravitas-engine v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-engine)
+   Compiling lyriva-engine v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-engine)
    Compiling clap v4.6.1
-   Compiling gravitas-cli v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-cli)
+   Compiling lyriva-cli v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-cli)
     Finished `bench` profile [optimized] target(s) in 12.65s
 warning: the following packages contain code that will be rejected by a future version of Rust: sqlx-postgres v0.7.4
 note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
-     Running unittests src/main.rs (target/release/deps/gravitas_cli-563ef2c9b220cb70)
+     Running unittests src/main.rs (target/release/deps/lyriva_cli-563ef2c9b220cb70)
 
 running 4 tests
 test bootstrap::tests::test_parse_index_columns ... ignored
@@ -149,7 +149,7 @@ test pool::tests::test_forbidden_transaction_keywords ... ignored
 
 test result: ok. 0 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running unittests src/lib.rs (target/release/deps/gravitas_engine-9c6ecc47d0f0a623)
+     Running unittests src/lib.rs (target/release/deps/lyriva_engine-9c6ecc47d0f0a623)
 
 running 79 tests
 test compiler::dialect::tests::test_pg_quote_identifier ... ignored
@@ -234,13 +234,13 @@ test tests::test_validate_engine_state ... ignored
 
 test result: ok. 0 passed; 0 failed; 79 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running unittests src/lib.rs (target/release/deps/gravitas_proto-017a4ab0723ea8d3)
+     Running unittests src/lib.rs (target/release/deps/lyriva_proto-017a4ab0723ea8d3)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running unittests src/lib.rs (target/release/deps/gravitas_sal-591eba6454baad41)
+     Running unittests src/lib.rs (target/release/deps/lyriva_sal-591eba6454baad41)
 
 running 0 tests
 
@@ -248,21 +248,21 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 => Bounded libFuzzer Chaos Attack
      Ignored package `cargo-fuzz v0.12.0` is already installed, use --force to override
-   Compiling gravitas-sal v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-sal)
-   Compiling gravitas-engine v0.1.0 (/home/pavan/Documents/gravitan/crates/gravitas-engine)
-   Compiling gravitas-engine-fuzz v0.0.0 (/home/pavan/Documents/gravitan/fuzz)
+   Compiling lyriva-sal v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-sal)
+   Compiling lyriva-engine v0.1.0 (/home/pavan/Documents/lyriva/crates/lyriva-engine)
+   Compiling lyriva-engine-fuzz v0.0.0 (/home/pavan/Documents/lyriva/fuzz)
     Finished `release` profile [optimized + debuginfo] target(s) in 15.29s
 warning: the following packages contain code that will be rejected by a future version of Rust: sqlx-postgres v0.7.4
 note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 2`
     Finished `release` profile [optimized + debuginfo] target(s) in 0.15s
 warning: the following packages contain code that will be rejected by a future version of Rust: sqlx-postgres v0.7.4
 note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 2`
-     Running `target/fuzz_cache/x86_64-unknown-linux-gnu/release/fuzz_ast_parser -artifact_prefix=/home/pavan/Documents/gravitan/fuzz/artifacts/fuzz_ast_parser/ -max_total_time=60 /home/pavan/Documents/gravitan/fuzz/corpus/fuzz_ast_parser`
+     Running `target/fuzz_cache/x86_64-unknown-linux-gnu/release/fuzz_ast_parser -artifact_prefix=/home/pavan/Documents/lyriva/fuzz/artifacts/fuzz_ast_parser/ -max_total_time=60 /home/pavan/Documents/lyriva/fuzz/corpus/fuzz_ast_parser`
 INFO: Running with entropic power schedule (0xFF, 100).
 INFO: Seed: 1958631146
 INFO: Loaded 1 modules   (88775 inline 8-bit counters): 88775 [0x6402a109ca40, 0x6402a10b2507), 
 INFO: Loaded 1 PC tables (88775 PCs): 88775 [0x6402a10b2508,0x6402a120d178), 
-INFO:     1277 files found in /home/pavan/Documents/gravitan/fuzz/corpus/fuzz_ast_parser
+INFO:     1277 files found in /home/pavan/Documents/lyriva/fuzz/corpus/fuzz_ast_parser
 INFO: -max_len is not provided; libFuzzer will not generate inputs larger than 4096 bytes
 INFO: seed corpus: files: 1277 min: 1b max: 3780b total: 289025b rss: 64Mb
 #1278	INITED cov: 501 ft: 2564 corp: 702/84Kb exec/s: 0 rss: 100Mb
@@ -659,16 +659,16 @@ INFO: seed corpus: files: 1277 min: 1b max: 3780b total: 289025b rss: 64Mb
 Done 970093 runs in 61 second(s)
 => E2E Simulation - Sandboxed Idempotency Guard Verification
 Executing initial sandboxed workspace generation pass...
-=> Initializing Gravitan workspace...
+=> Initializing Lyriva workspace...
 Initialized empty workspace: created schema.infra and schema.lineage.json
 [✓] Successfully generated schema.infra and schema.lineage.json
 Executing secondary initialization to assert conflict trap...
-=> Initializing Gravitan workspace...
+=> Initializing Lyriva workspace...
 CLI successfully intercepted and blocked duplicate initialization.
 [!] Error: Workspace files already exist. Use --force to overwrite.
 => E2E Simulation - Sandboxed Force Overwrite Verification
 Attempting forced initialization override inside sandbox...
-=> Initializing Gravitan workspace...
+=> Initializing Lyriva workspace...
 Initialized empty workspace: created schema.infra and schema.lineage.json
 [✓] Successfully generated schema.infra and schema.lineage.json
 Forced overwrite completed successfully. Strict UAC standards satisfied.

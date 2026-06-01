@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/gravitas-cli",
-    "crates/gravitas-engine",
-    "crates/gravitas-sal",
-    "crates/gravitas-proto",
+    "crates/lyriva-cli",
+    "crates/lyriva-engine",
+    "crates/lyriva-sal",
+    "crates/lyriva-proto",
 ]
 
 [workspace.package]
@@ -43,7 +43,7 @@ hex = "0.4"
 dotenvy = "0.15"
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 rand_core = "0.6.4"
-gravitas-proto = { path = "crates/gravitas-proto" }
-gravitas-sal = { path = "crates/gravitas-sal" }
-gravitas-engine = { path = "crates/gravitas-engine" }
+lyriva-proto = { path = "crates/lyriva-proto" }
+lyriva-sal = { path = "crates/lyriva-sal" }
+lyriva-engine = { path = "crates/lyriva-engine" }
 

@@ -7,15 +7,15 @@
     clippy::unused_self,
     clippy::cast_possible_wrap
 )]
-// gravitas-engine: Core Proprietary IP Layer (Compiler, Graph Diffing, Tokenizer, Dynamic DDL generator).
+// lyriva-engine: Core Proprietary IP Layer (Compiler, Graph Diffing, Tokenizer, Dynamic DDL generator).
 
-use gravitas_sal::StorageAbstraction;
+use lyriva_sal::StorageAbstraction;
 
-pub struct GravitasEngine<S: StorageAbstraction> {
+pub struct LyrivaEngine<S: StorageAbstraction> {
     pub storage: S,
 }
 
-impl<S: StorageAbstraction> GravitasEngine<S> {
+impl<S: StorageAbstraction> LyrivaEngine<S> {
     pub fn new(storage: S) -> Self {
         Self { storage }
     }
@@ -28,7 +28,7 @@ impl<S: StorageAbstraction> GravitasEngine<S> {
     }
 }
 
-use gravitas_sal::executor::DdlExecutor;
+use lyriva_sal::executor::DdlExecutor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -37,11 +37,11 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-pub struct LyrivaEngine {
+pub struct LyrivaExecutor {
     executor: Arc<dyn DdlExecutor>,
 }
 
-impl LyrivaEngine {
+impl LyrivaExecutor {
     pub fn new(executor: Arc<dyn DdlExecutor>) -> Self {
         Self { executor }
     }
@@ -116,7 +116,7 @@ pub fn validate_engine_state(ledger: &LineageLedger) -> Result<(), LedgerError> 
 }
 
 pub use error::{GovernanceError, LedgerError};
-pub use governance::GravitasGovernanceGate;
+pub use governance::LyrivaGovernanceGate;
 
 pub trait LineageOrchestrator {
     /// Loads and verifies the schema layout of the lineage JSON file
@@ -448,7 +448,7 @@ mod tests {
 
     struct MockStorage;
     impl StorageAbstraction for MockStorage {
-        fn query(&self, _query_string: &str) -> Result<String, gravitas_sal::SalError> {
+        fn query(&self, _query_string: &str) -> Result<String, lyriva_sal::SalError> {
             Ok("mocked".to_string())
         }
     }
@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn test_empty_compile_error() {
         let storage = MockStorage;
-        let engine = GravitasEngine::new(storage);
+        let engine = LyrivaEngine::new(storage);
         let res = engine.compile("");
         assert!(res.is_err());
     }
@@ -470,7 +470,7 @@ mod tests {
     #[test]
     fn test_compile_success() {
         let storage = MockStorage;
-        let engine = GravitasEngine::new(storage);
+        let engine = LyrivaEngine::new(storage);
         let res = engine.compile("CREATE TABLE");
         assert!(res.is_ok());
     }
@@ -533,7 +533,7 @@ mod tests {
     }
 
     use async_trait::async_trait;
-    use gravitas_sal::executor::{DdlExecutor, ExecutorError};
+    use lyriva_sal::executor::{DdlExecutor, ExecutorError};
 
     struct MockDdlExecutor;
 
@@ -555,7 +555,7 @@ mod tests {
     #[tokio::test]
     async fn test_lyriva_engine_apply_plan_success() {
         let executor = std::sync::Arc::new(MockDdlExecutor);
-        let engine = LyrivaEngine::new(executor);
+        let engine = LyrivaExecutor::new(executor);
         let result = engine.apply_plan("CREATE TABLE valid;").await;
         assert!(result.is_ok());
     }
@@ -563,13 +563,13 @@ mod tests {
     #[tokio::test]
     async fn test_lyriva_engine_apply_plan_failure() {
         let executor = std::sync::Arc::new(MockDdlExecutor);
-        let engine = LyrivaEngine::new(executor);
+        let engine = LyrivaExecutor::new(executor);
         let result = engine.apply_plan("FAIL").await;
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Lyriva Governance Gateway triggered rollback"));
     }
 }
-use gravitas_sal::SalError;
+use lyriva_sal::SalError;
 use crate::compiler::plan::ExecutionPlan;
 
 pub struct StatelessStorage;
@@ -577,13 +577,13 @@ impl StorageAbstraction for StatelessStorage {
     fn query(&self, _q: &str) -> Result<String, SalError> { Ok(String::new()) }
 }
 
-impl Default for GravitasEngine<StatelessStorage> {
+impl Default for LyrivaEngine<StatelessStorage> {
     fn default() -> Self {
         Self { storage: StatelessStorage }
     }
 }
 
-impl<S: StorageAbstraction> GravitasEngine<S> {
+impl<S: StorageAbstraction> LyrivaEngine<S> {
     pub async fn plan(&self, source_code: &str) -> Result<ExecutionPlan, String> {
         let tokens = crate::compiler::tokenizer::Tokenizer::new(source_code);
         let mut tokens_vec = Vec::new();

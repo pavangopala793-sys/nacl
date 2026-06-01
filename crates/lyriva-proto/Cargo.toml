@@ -1,5 +1,5 @@
 [package]
-name = "gravitas-proto"
+name = "lyriva-proto"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

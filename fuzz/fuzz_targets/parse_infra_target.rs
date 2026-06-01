@@ -1,8 +1,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use gravitas_engine::{GravitasEngine, LineageLedger, LineageOrchestrator};
-use gravitas_sal::StorageAbstraction;
+use lyriva_engine::{LyrivaEngine, LineageLedger, LineageOrchestrator};
+use lyriva_sal::StorageAbstraction;
 
 struct MockStorage;
 
@@ -15,7 +15,7 @@ impl StorageAbstraction for MockStorage {
 fuzz_target!(|data: &[u8]| {
     // 1. Stress test the core string compilation logic
     if let Ok(s) = std::str::from_utf8(data) {
-        let engine = GravitasEngine::new(MockStorage);
+        let engine = LyrivaEngine::new(MockStorage);
         let _ = engine.compile(s);
     }
 
