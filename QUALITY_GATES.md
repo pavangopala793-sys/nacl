@@ -19,13 +19,13 @@ All code must adhere strictly to rustfmt rules.
 
 ## 3. Strict Code Coverage
 The codebase has a hard ceiling on minimum code coverage. 
-- **Requirement**: **96% Test Coverage** minimum for critical logic in `lyriva-engine`.
-- **Command**: `cargo llvm-cov --package lyriva-engine --all-features --fail-under-lines 96` (or `90` depending on the package, but aim for 96% globally).
+- **Requirement**: **96% Test Coverage** minimum for critical logic in `nayow-engine`.
+- **Command**: `cargo llvm-cov --package nayow-engine --all-features --fail-under-lines 96` (or `90` depending on the package, but aim for 96% globally).
 
 ## 4. Testing & Idempotency
 - All workspace tests must pass predictably.
 - **Command**: `cargo test --workspace --all-targets --locked`
-- The `lyriva-cli` must enforce strict idempotency (e.g., rejecting an initialization over an existing workspace unless `--force` is used).
+- The `nayow-cli` must enforce strict idempotency (e.g., rejecting an initialization over an existing workspace unless `--force` is used).
 
 ## 5. Security & Supply Chain Shield
 - All actions in YAML workflows must be cryptographically pinned using exact SHA hashes for security.

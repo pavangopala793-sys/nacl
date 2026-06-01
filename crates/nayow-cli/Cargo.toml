@@ -1,5 +1,5 @@
 [package]
-name = "lyriva-cli"
+name = "nayow-cli"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -10,8 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-lyriva-engine = { path = "../lyriva-engine" }
-lyriva-sal = { path = "../lyriva-sal" }
+nayow-engine = { path = "../nayow-engine" }
+nayow-sal = { path = "../nayow-sal" }
 tokio = { workspace = true }
 clap = { workspace = true }
 sqlx = { workspace = true }

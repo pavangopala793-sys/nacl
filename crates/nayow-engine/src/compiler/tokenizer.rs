@@ -401,7 +401,7 @@ impl<'a> Tokenizer<'a> {
                 continue;
             }
 
-            if trimmed.starts_with("//") || trimmed.starts_with("--") {
+            if trimmed.starts_with("//") || trimmed.starts_with("--") || trimmed.starts_with('#') {
                 if let Some(line_end) = trimmed.find('\n') {
                     // Fix #1: `trimmed` is a sub-slice of `self.source` starting at
                     // `self.cursor` (after whitespace was already consumed above and
@@ -641,12 +641,12 @@ mod tests {
 
     #[test]
     fn test_lexical_identification_error_includes_character() {
-        let mut tokenizer = Tokenizer::new("#invalid");
+        let mut tokenizer = Tokenizer::new("!invalid");
         let res = tokenizer.next_token();
         assert!(res.is_err());
         let err = res.unwrap_err();
         assert!(matches!(err, LedgerError::Governance(ref msg)
-                if msg.contains("Lexical identification error") && msg.contains('#')));
+                if msg.contains("Lexical identification error") && msg.contains('!')));
     }
 
     #[test]

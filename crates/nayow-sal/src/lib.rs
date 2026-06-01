@@ -1,4 +1,4 @@
-// lyriva-sal: Storage Abstraction Layer (SAL) containing abstract traits and mock virtualization boundaries.
+// nayow-sal: Storage Abstraction Layer (SAL) containing abstract traits and mock virtualization boundaries.
 
 pub mod executor;
 

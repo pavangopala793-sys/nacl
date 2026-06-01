@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/lyriva-cli",
-    "crates/lyriva-engine",
-    "crates/lyriva-sal",
-    "crates/lyriva-proto",
+    "crates/nayow-cli",
+    "crates/nayow-engine",
+    "crates/nayow-sal",
+    "crates/nayow-proto",
 ]
 
 [workspace.package]
@@ -43,7 +43,7 @@ hex = "0.4"
 dotenvy = "0.15"
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 rand_core = "0.6.4"
-lyriva-proto = { path = "crates/lyriva-proto" }
-lyriva-sal = { path = "crates/lyriva-sal" }
-lyriva-engine = { path = "crates/lyriva-engine" }
+nayow-proto = { path = "crates/nayow-proto" }
+nayow-sal = { path = "crates/nayow-sal" }
+nayow-engine = { path = "crates/nayow-engine" }
 

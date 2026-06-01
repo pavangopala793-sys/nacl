@@ -52,6 +52,23 @@ impl ExecutionPlan {
         script
     }
 
+    /// Compiles the execution plan into a single SQL string without transaction control blocks.
+    /// This is required when passing the payload to an executor that natively wraps queries in transactions.
+    #[must_use]
+    pub fn compile_mutations<D: DialectTranslator>(&self, dialect: &D) -> String {
+        if self.mutations.is_empty() {
+            return String::new();
+        }
+
+        let mut script = String::with_capacity(1024);
+        for mutation in &self.mutations {
+            script.push_str(&mutation.compile(dialect));
+            script.push('\n');
+        }
+
+        script
+    }
+
     pub fn render_diff(&self) -> String {
         if self.mutations.is_empty() {
             return String::from("  No changes detected.");

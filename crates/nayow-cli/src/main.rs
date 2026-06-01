@@ -26,12 +26,12 @@ use std::fs;
 use std::sync::Arc;
 
 // Injecting the core architectural boundaries
-use lyriva_engine::LyrivaEngine;
+use nayow_engine::NayowEngine;
 use crate::pool::PostgresExecutor;
 
 #[derive(Parser)]
-#[command(name = "lyriva")]
-#[command(about = "Lyriva Bootstrap CLI", version)]
+#[command(name = "nayow")]
+#[command(about = "Nayow Bootstrap CLI", version)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -72,7 +72,7 @@ async fn main() {
 
     let result = match cli.command {
         Commands::Init { force } => {
-            println!("{}", "=> Initializing Lyriva workspace...".cyan().bold());
+            println!("{}", "=> Initializing Nayow workspace...".cyan().bold());
             let res = commands::run_init(force);
             if res.is_ok() {
                 println!(
@@ -110,15 +110,15 @@ async fn run_plan() -> Result<(), String> {
         .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
     
     // 2. Initialize the stateless compiler
-    let engine = LyrivaEngine::default();
+    let engine = NayowEngine::default();
     
     // 3. Compute the topological diff (Target State - Current State)
     match engine.plan(&schema_content).await {
         Ok(plan) => {
-            println!("\nLyriva will perform the following actions:\n");
+            println!("\nNayow will perform the following actions:\n");
             // Renders the AST changes (e.g., + CREATE, ~ MODIFY, - DROP)
             println!("{}", plan.render_diff());
-            println!("\n{}", "To safely execute this plan, run `lyriva-cli apply`".dimmed());
+            println!("\n{}", "To safely execute this plan, run `nayow-cli apply`".dimmed());
             Ok(())
         }
         Err(e) => Err(format!("AST Compilation failed: {e}")),
@@ -136,17 +136,17 @@ async fn run_apply(dsn: String) -> Result<(), String> {
     let schema_content = fs::read_to_string("schema.infra")
         .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
         
-    let engine = LyrivaEngine::default();
+    let engine = NayowEngine::default();
     let plan = engine.plan(&schema_content).await
         .map_err(|e| format!("AST Compilation failed: {e}"))?;
         
-    let sql = plan.compile_transaction(&lyriva_engine::compiler::dialect::PostgresDialect);
+    let sql = plan.compile_mutations(&nayow_engine::compiler::dialect::PostgresDialect);
     
     // 3. Inject the physical executor into the analytical engine
-    let lyriva = lyriva_engine::LyrivaExecutor::new(Arc::new(executor));
+    let nayow = nayow_engine::NayowExecutor::new(Arc::new(executor));
     
     // 4. Execute the DAG safely over the network boundary
-    match lyriva.apply_plan(&sql).await {
+    match nayow.apply_plan(&sql).await {
         Ok(_) => {
             println!(
                 "{}",

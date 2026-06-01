@@ -7,15 +7,15 @@
     clippy::unused_self,
     clippy::cast_possible_wrap
 )]
-// lyriva-engine: Core Proprietary IP Layer (Compiler, Graph Diffing, Tokenizer, Dynamic DDL generator).
+// nayow-engine: Core Proprietary IP Layer (Compiler, Graph Diffing, Tokenizer, Dynamic DDL generator).
 
-use lyriva_sal::StorageAbstraction;
+use nayow_sal::StorageAbstraction;
 
-pub struct LyrivaEngine<S: StorageAbstraction> {
+pub struct NayowEngine<S: StorageAbstraction> {
     pub storage: S,
 }
 
-impl<S: StorageAbstraction> LyrivaEngine<S> {
+impl<S: StorageAbstraction> NayowEngine<S> {
     pub fn new(storage: S) -> Self {
         Self { storage }
     }
@@ -28,7 +28,7 @@ impl<S: StorageAbstraction> LyrivaEngine<S> {
     }
 }
 
-use lyriva_sal::executor::DdlExecutor;
+use nayow_sal::executor::DdlExecutor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -37,11 +37,11 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-pub struct LyrivaExecutor {
+pub struct NayowExecutor {
     executor: Arc<dyn DdlExecutor>,
 }
 
-impl LyrivaExecutor {
+impl NayowExecutor {
     pub fn new(executor: Arc<dyn DdlExecutor>) -> Self {
         Self { executor }
     }
@@ -52,7 +52,7 @@ impl LyrivaExecutor {
         self.executor
             .execute_mutation(compiled_sql, 2000)
             .await
-            .map_err(|e| format!("Lyriva Governance Gateway triggered rollback: {e:?}"))?;
+            .map_err(|e| format!("Nayow Governance Gateway triggered rollback: {e:?}"))?;
 
         Ok(())
     }
@@ -116,7 +116,7 @@ pub fn validate_engine_state(ledger: &LineageLedger) -> Result<(), LedgerError> 
 }
 
 pub use error::{GovernanceError, LedgerError};
-pub use governance::LyrivaGovernanceGate;
+pub use governance::NayowGovernanceGate;
 
 pub trait LineageOrchestrator {
     /// Loads and verifies the schema layout of the lineage JSON file
@@ -448,7 +448,7 @@ mod tests {
 
     struct MockStorage;
     impl StorageAbstraction for MockStorage {
-        fn query(&self, _query_string: &str) -> Result<String, lyriva_sal::SalError> {
+        fn query(&self, _query_string: &str) -> Result<String, nayow_sal::SalError> {
             Ok("mocked".to_string())
         }
     }
@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn test_empty_compile_error() {
         let storage = MockStorage;
-        let engine = LyrivaEngine::new(storage);
+        let engine = NayowEngine::new(storage);
         let res = engine.compile("");
         assert!(res.is_err());
     }
@@ -470,7 +470,7 @@ mod tests {
     #[test]
     fn test_compile_success() {
         let storage = MockStorage;
-        let engine = LyrivaEngine::new(storage);
+        let engine = NayowEngine::new(storage);
         let res = engine.compile("CREATE TABLE");
         assert!(res.is_ok());
     }
@@ -533,7 +533,7 @@ mod tests {
     }
 
     use async_trait::async_trait;
-    use lyriva_sal::executor::{DdlExecutor, ExecutorError};
+    use nayow_sal::executor::{DdlExecutor, ExecutorError};
 
     struct MockDdlExecutor;
 
@@ -553,23 +553,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_lyriva_engine_apply_plan_success() {
+    async fn test_nayow_engine_apply_plan_success() {
         let executor = std::sync::Arc::new(MockDdlExecutor);
-        let engine = LyrivaExecutor::new(executor);
+        let engine = NayowExecutor::new(executor);
         let result = engine.apply_plan("CREATE TABLE valid;").await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
-    async fn test_lyriva_engine_apply_plan_failure() {
+    async fn test_nayow_engine_apply_plan_failure() {
         let executor = std::sync::Arc::new(MockDdlExecutor);
-        let engine = LyrivaExecutor::new(executor);
+        let engine = NayowExecutor::new(executor);
         let result = engine.apply_plan("FAIL").await;
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("Lyriva Governance Gateway triggered rollback"));
+        assert!(result.unwrap_err().contains("Nayow Governance Gateway triggered rollback"));
     }
 }
-use lyriva_sal::SalError;
+use nayow_sal::SalError;
 use crate::compiler::plan::ExecutionPlan;
 
 pub struct StatelessStorage;
@@ -577,13 +577,13 @@ impl StorageAbstraction for StatelessStorage {
     fn query(&self, _q: &str) -> Result<String, SalError> { Ok(String::new()) }
 }
 
-impl Default for LyrivaEngine<StatelessStorage> {
+impl Default for NayowEngine<StatelessStorage> {
     fn default() -> Self {
         Self { storage: StatelessStorage }
     }
 }
 
-impl<S: StorageAbstraction> LyrivaEngine<S> {
+impl<S: StorageAbstraction> NayowEngine<S> {
     pub async fn plan(&self, source_code: &str) -> Result<ExecutionPlan, String> {
         let tokens = crate::compiler::tokenizer::Tokenizer::new(source_code);
         let mut tokens_vec = Vec::new();

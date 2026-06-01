@@ -1,7 +1,7 @@
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **lyriva** (533 symbols, 1127 relationships, 45 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
+This project is indexed by GitNexus as **nayow** (533 symbols, 1127 relationships, 45 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
 
 > If any GitNexus tool warns the index is stale, run `npx gitnexus analyze` in terminal first.
 
@@ -24,10 +24,10 @@ This project is indexed by GitNexus as **lyriva** (533 symbols, 1127 relationshi
 
 | Resource | Use for |
 |----------|---------|
-| `gitnexus://repo/lyriva/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/lyriva/clusters` | All functional areas |
-| `gitnexus://repo/lyriva/processes` | All execution flows |
-| `gitnexus://repo/lyriva/process/{name}` | Step-by-step execution trace |
+| `gitnexus://repo/nayow/context` | Codebase overview, check index freshness |
+| `gitnexus://repo/nayow/clusters` | All functional areas |
+| `gitnexus://repo/nayow/processes` | All execution flows |
+| `gitnexus://repo/nayow/process/{name}` | Step-by-step execution trace |
 
 ## CLI
 
