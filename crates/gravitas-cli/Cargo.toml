@@ -24,3 +24,4 @@ async-trait = "0.1.89"
 deadpool-postgres = "0.14.1"
 tokio-postgres = "0.7.17"
 sqlparser = "0.62.0"
+colored = { workspace = true }
