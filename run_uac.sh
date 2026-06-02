@@ -81,7 +81,9 @@ fi
 
 if command -v syft &> /dev/null; then
   echo "=> Generating SBOM with Syft..."
-  syft dir:. --output cyclonedx-json=sbom.cyclonedx.json --quiet || true
+  syft dir:. \
+    --exclude "./target/**" \
+    --output cyclonedx-json=sbom.cyclonedx.json --quiet || true
 else
   echo "=> WARNING: Syft not found. Skipping local SBOM generation."
 fi
@@ -103,7 +105,7 @@ fi
 if command -v checkov &> /dev/null; then
   echo "=> Running Checkov..."
   if find . \( -name "*.tf" -o -name "*.yaml" -o -name "*.yml" -o -name "Dockerfile*" -o -name "*.json" \) -not -path "./.git/*" | grep -q .; then
-    checkov --directory . --framework all --output sarif --output-file checkov.sarif --soft-fail-on MEDIUM --hard-fail-on HIGH,CRITICAL --quiet || { echo "Checkov found issues!"; exit 1; }
+    checkov --directory . --skip-path target --framework all --output sarif --output-file checkov.sarif --soft-fail-on MEDIUM --hard-fail-on HIGH,CRITICAL --quiet || { echo "Checkov found issues!"; exit 1; }
   else
     echo "=> No IaC files found, skipping Checkov."
   fi

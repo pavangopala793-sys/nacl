@@ -310,7 +310,7 @@ jobs:
 
       - name: Generate Markdown Summary
         run: |
-          python -c '
+          python3 -c '
           import json, os, glob
           print("# 🛡️ Security Scan Summary\n")
           files = sorted(glob.glob("sarif-results/*.sarif"))
@@ -335,7 +335,7 @@ jobs:
                           for r in results:
                               rule = r.get("ruleId", "N/A")
                               level = r.get("level", "warning")
-                              msg = r.get("message", {}).get("text", "N/A").replace("\n", " ").strip()
+                              msg = r.get("message", {}).get("text", "N/A").replace("\n", " ").replace("|", "&#124;").strip()
                               print(f"| `{rule}` | {level} | {msg} |")
                       print("\n")
               except Exception as e:
