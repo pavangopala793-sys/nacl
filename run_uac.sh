@@ -65,4 +65,20 @@ else
 fi
 cd ../..
 
+if ! docker info > /dev/null 2>&1; then
+  echo "=> WARNING: Docker daemon not accessible without sudo. Skipping local container security scans."
+else
+  echo "=> Security Pipeline - Trivy Filesystem Scan"
+  docker run --rm -v $(pwd):/app aquasec/trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret /app
+
+  echo "=> Security Pipeline - Docker Build"
+  docker build --tag gravitan:latest --file Dockerfile .
+
+  echo "=> Security Pipeline - Trivy Image Scan"
+  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy image --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret gravitan:latest
+
+  echo "=> Security Pipeline - Kubescape Scan"
+  docker run --rm -v $(pwd)/k8s:/k8s quay.io/kubescape/kubescape scan --frameworks nsa --threshold 50 /k8s
+fi
+
 echo "=== UAC PIPELINE COMPLETED ==="

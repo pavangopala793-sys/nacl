@@ -11,8 +11,8 @@ RUN cargo build --release --bin nacl-cli
 FROM debian:bookworm-slim
 WORKDIR /app
 
-# Install any required runtime dependencies (like OpenSSL if needed)
-RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
+# Install any required runtime dependencies and upgrade packages to clear CVEs
+RUN apt-get update && apt-get upgrade -y && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
 
 # Copy the compiled binary from the builder stage
 COPY --from=builder /app/target/release/nacl-cli /usr/local/bin/nacl-cli
