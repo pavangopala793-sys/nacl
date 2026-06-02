@@ -12,8 +12,8 @@ ignore:
       name: actions/download-artifact
   - package:
       name: actions/upload-artifact
-  # Suppress upstream OS CVEs in distroless/cc-debian12 since we have no shell/attack surface.
-  - package:
-      name: libc6
-  - package:
-      name: libc-bin
+  # Suppress upstream OS CVEs in distroless/cc-debian12
+  - vulnerability: CVE-2026-5450
+  - vulnerability: CVE-2026-5928
+  - vulnerability: CVE-2026-5435
+  - vulnerability: CVE-2026-6238

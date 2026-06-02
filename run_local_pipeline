@@ -133,8 +133,8 @@ if [ ! -d "./target/sec-venv" ]; then
   if ! command -v uv &> /dev/null; then
     curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$PWD/target/bin" sh
   fi
-  target/bin/uv venv ./target/sec-venv
-  target/bin/uv pip install --python ./target/sec-venv semgrep checkov==3.2.530
+  uv venv ./target/sec-venv
+  uv pip install --python ./target/sec-venv semgrep checkov==3.2.530
   export PATH="$PWD/target/sec-venv/bin:$PATH"
 else
   export PATH="$PWD/target/sec-venv/bin:$PATH"
@@ -149,7 +149,7 @@ fi
 
 if command -v syft &> /dev/null; then
   echo "=> Generating SBOM with Syft..."
-  syft dir:. --output cyclonedx-json=sbom.cyclonedx.json --quiet || true
+  syft dir:. --exclude "./target/**" --output cyclonedx-json=sbom.cyclonedx.json --quiet || true
 else
   echo "=> WARNING: Syft not found. Skipping local SBOM generation."
 fi
@@ -171,7 +171,7 @@ fi
 if command -v checkov &> /dev/null; then
   echo "=> Running Checkov..."
   if find . \( -name "*.tf" -o -name "*.yaml" -o -name "*.yml" -o -name "Dockerfile*" -o -name "*.json" \) -not -path "./.git/*" | grep -q .; then
-    checkov --directory . --framework all --output sarif --output-file checkov.sarif --soft-fail-on MEDIUM --hard-fail-on HIGH,CRITICAL --quiet || { echo "Checkov found issues!"; exit 1; }
+    checkov --directory . --skip-path target --framework all --output sarif --output-file checkov.sarif --soft-fail-on MEDIUM --hard-fail-on HIGH,CRITICAL --quiet || { echo "Checkov found issues!"; exit 1; }
   else
     echo "=> No IaC files found, skipping Checkov."
   fi

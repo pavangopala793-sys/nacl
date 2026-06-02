@@ -1,17 +1,13 @@
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: batch/v1
+kind: Job
 metadata:
-  name: nacl-cli-deployment
+  name: nacl-cli-job
   namespace: prod
   annotations:
     checkov.io/skip1: CKV2_K8S_6=No NetworkPolicy needed for CLI pod
   labels:
     app: nacl-cli
 spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: nacl-cli
   template:
     metadata:
       labels:
@@ -28,7 +24,7 @@ spec:
       - name: nacl-cli
         image: nacl-cli@sha256:7b3c1d9b3a0a38222a0a256976a14207914bdc416e7dd7a393080e72bdca5e28
         imagePullPolicy: Always
-        # Removed command override so the Docker ENTRYPOINT runs natively
+        args: ["--help"]
         resources:
           requests:
             memory: "64Mi"
@@ -58,3 +54,4 @@ spec:
       volumes:
         - name: tmp-volume
           emptyDir: {}
+      restartPolicy: Never

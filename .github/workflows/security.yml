@@ -131,6 +131,7 @@ jobs:
 
       - name: Upload SBOM as build artifact
         uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: sbom-${{ github.sha }}
           path: |
@@ -195,7 +196,7 @@ jobs:
 
       - name: Upload image SBOM as build artifact
         uses: actions/upload-artifact@v4
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.exists == 'true' && always()
         with:
           name: sbom-image-${{ github.sha }}
           path: sbom-image.cyclonedx.json
@@ -298,6 +299,13 @@ jobs:
           pattern: '*-sarif'
           path: sarif-results
           merge-multiple: true
+        continue-on-error: true
+
+      - name: Upload SARIF to GitHub Security Tab
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: sarif-results
+          category: aggregated-security-scans
         continue-on-error: true
 
       - name: Generate Markdown Summary
