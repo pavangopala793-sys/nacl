@@ -2,140 +2,327 @@ name: Security Pipeline
 
 on:
   push:
-    branches: ["main", "master"]
+    branches: ["main", "dev"]
   pull_request:
-    branches: ["main", "master"]
+    branches: ["main"]
+  schedule:
+    - cron: "0 0 * * *"   # full scan nightly at midnight UTC
 
+permissions:
+  contents: read
+  security-events: write   # upload SARIF to GitHub Security tab
+
+# ─────────────────────────────────────────────────────────────────
+# PINNED VERSIONS — verified from GitHub releases on June 2, 2026
+#
+# Update schedule (add to your calendar):
+#   Grype   → check monthly  (releases every 1-2 weeks)
+#   Checkov → check monthly  (releases multiple times/week)
+#   Semgrep → check monthly  (releases weekly)
+#   Gitleaks → check quarterly (security patches only, feature-complete)
+#   Syft    → check monthly  (releases every 1-2 weeks)
+# ─────────────────────────────────────────────────────────────────
 env:
-  IMAGE_NAME: ${{ github.repository }}
+  GRYPE_VERSION:    "v0.112.0"           # 2026-05-01 · anchore/grype
+  SYFT_VERSION:     "v1.44.0"            # 2026-05-01 · anchore/syft
+  CHECKOV_VERSION:  "3.2.530"            # 2026-05-28 · bridgecrewio/checkov
+  SEMGREP_IMAGE:    "semgrep/semgrep:1.111.0"   # semgrep/semgrep
+  GITLEAKS_VERSION: "v8.30.1"            # 2026-03-21 · gitleaks/gitleaks
 
 jobs:
-  # ─────────────────────────────────────────────
-  # JOB 1: Trivy — Source & Dependency Scan
-  # Catches CVEs in your code and npm/pip/etc deps
-  # BEFORE anything is built.
-  # ─────────────────────────────────────────────
-  trivy-fs-scan:
-    name: "Trivy · Filesystem & Deps"
+
+  # ───────────────────────────────────────────────────────────────
+  # JOB 1 — Gitleaks: Git history secret scan
+  #
+  # Scans your ENTIRE git commit history for leaked secrets —
+  # API keys, tokens, passwords, private keys. Catches things
+  # that were committed and then deleted (still in git history).
+  #
+  # NOTE: We install the binary directly. gitleaks-action@v2 is
+  # broken as of today (June 2, 2026) — GitHub dropped Node 20
+  # support and v2 has not been updated. Binary install is safer
+  # and avoids GitHub Action tag hijacking risk entirely.
+  # ───────────────────────────────────────────────────────────────
+  gitleaks:
+    name: "Gitleaks · Git history secrets"
     runs-on: ubuntu-latest
-    permissions:
-      security-events: write   # needed to upload SARIF to GitHub Security tab
-      contents: read
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Temporarily move Cargo.lock
-        run: mv Cargo.lock Cargo.lock.bak
-
-      - name: Run Trivy on filesystem
-        uses: aquasecurity/trivy-action@master
+      - name: Checkout full history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
-          scan-type: "fs"
-          scan-ref: "."
-          # Fail the job if any HIGH or CRITICAL CVE is found.
-          # Change to "CRITICAL" if you want to be less strict.
-          exit-code: "1"
-          severity: "HIGH,CRITICAL"
-          # Output as SARIF so results appear in GitHub's Security tab.
-          format: "sarif"
-          output: "trivy-fs-results.sarif"
-          # Scan OS packages, language deps, and secrets in one pass.
-          scanners: "vuln,secret"
+          fetch-depth: 0   # CRITICAL: fetch full history, not just latest commit
 
-      - name: Restore Cargo.lock
-        if: always()
-        run: mv Cargo.lock.bak Cargo.lock
-
-      - name: Upload Trivy FS results to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@v3
-        # Always upload even if the scan step failed,
-        # so you can see the findings in the Security tab.
-        if: always()
-        with:
-          sarif_file: "trivy-fs-results.sarif"
-          category: "trivy-filesystem"
-
-  # ─────────────────────────────────────────────
-  # JOB 2: Trivy — Container Image Scan
-  # Builds your Docker image and scans it for CVEs
-  # in the base OS layer and installed packages.
-  # ─────────────────────────────────────────────
-  trivy-image-scan:
-    name: "Trivy · Container Image"
-    runs-on: ubuntu-latest
-    permissions:
-      security-events: write
-      contents: read
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Build Docker image (local, not pushed)
+      - name: Install Gitleaks (pinned version)
         run: |
-          docker build \
-            --tag ${{ github.repository }}:${{ github.sha }} \
-            --file Dockerfile \
+          curl -sSfL \
+            "https://github.com/gitleaks/gitleaks/releases/download/${{ env.GITLEAKS_VERSION }}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz" \
+            | tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+        env:
+          GITLEAKS_VERSION: ${{ env.GITLEAKS_VERSION }}
+
+      - name: Scan full git history for secrets
+        run: |
+          gitleaks git \
+            --source . \
+            --report-format sarif \
+            --report-path gitleaks.sarif \
+            --exit-code 1
+        # exit-code 1 → fails build when secrets are found
+
+      - name: Upload Gitleaks results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: gitleaks.sarif
+          category: gitleaks
+
+  # ───────────────────────────────────────────────────────────────
+  # JOB 2 — Grype + Syft: Filesystem scan + SBOM generation
+  #
+  # Syft catalogues every package in your repo and generates a
+  # CycloneDX SBOM (software bill of materials) — an inventory
+  # of everything your software is made of.
+  #
+  # Grype then scans the SBOM for CVEs. This is faster and more
+  # accurate than scanning the directory directly, and the SBOM
+  # artifact can be uploaded and reused without rescanning.
+  # ───────────────────────────────────────────────────────────────
+  grype-fs:
+    name: "Grype + Syft · Filesystem, deps & SBOM"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Install Syft (SBOM generator)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
+            | sh -s -- -b /usr/local/bin ${{ env.SYFT_VERSION }}
+          syft version
+
+      - name: Install Grype (CVE scanner)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
+            | sh -s -- -b /usr/local/bin ${{ env.GRYPE_VERSION }}
+          grype version
+
+      - name: Generate SBOM with Syft
+        run: |
+          syft dir:. \
+            --output cyclonedx-json=sbom.cyclonedx.json \
+            --output spdx-json=sbom.spdx.json
+        # CycloneDX → for Grype scanning
+        # SPDX      → for enterprise/compliance sharing
+
+      - name: Scan SBOM for CVEs with Grype
+        run: |
+          grype sbom:sbom.cyclonedx.json \
+            --fail-on high \
+            --output sarif \
+            --file grype-fs.sarif
+
+      - name: Upload SARIF to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: grype-fs.sarif
+          category: grype-fs
+
+      - name: Upload SBOM as build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ github.sha }}
+          path: |
+            sbom.cyclonedx.json
+            sbom.spdx.json
+          retention-days: 90
+
+  # ───────────────────────────────────────────────────────────────
+  # JOB 3 — Grype + Syft: Container image scan + image SBOM
+  # Skips cleanly when no Dockerfile is present
+  # ───────────────────────────────────────────────────────────────
+  grype-image:
+    name: "Grype + Syft · Container image"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Check for Dockerfile
+        id: check
+        run: |
+          [ -f Dockerfile ] \
+            && echo "exists=true"  >> "$GITHUB_OUTPUT" \
+            || echo "exists=false" >> "$GITHUB_OUTPUT"
+
+      - name: Build Docker image
+        if: steps.check.outputs.exists == 'true'
+        run: docker build -t local/app:${{ github.sha }} .
+
+      - name: Install Syft
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
+            | sh -s -- -b /usr/local/bin ${{ env.SYFT_VERSION }}
+
+      - name: Install Grype
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
+            | sh -s -- -b /usr/local/bin ${{ env.GRYPE_VERSION }}
+
+      - name: Generate image SBOM with Syft
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          syft local/app:${{ github.sha }} \
+            --output cyclonedx-json=sbom-image.cyclonedx.json
+
+      - name: Scan image SBOM for CVEs with Grype
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          grype sbom:sbom-image.cyclonedx.json \
+            --fail-on high \
+            --output sarif \
+            --file grype-image.sarif
+
+      - name: Upload SARIF to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: steps.check.outputs.exists == 'true' && always()
+        with:
+          sarif_file: grype-image.sarif
+          category: grype-image
+
+      - name: Upload image SBOM as build artifact
+        uses: actions/upload-artifact@v4
+        if: steps.check.outputs.exists == 'true'
+        with:
+          name: sbom-image-${{ github.sha }}
+          path: sbom-image.cyclonedx.json
+          retention-days: 90
+
+  # ───────────────────────────────────────────────────────────────
+  # JOB 4 — Semgrep CE: Static code analysis (SAST)
+  # Runs as a pinned Docker image — no GitHub Action tag involved
+  # ───────────────────────────────────────────────────────────────
+  semgrep:
+    name: "Semgrep CE · Static analysis"
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ env.SEMGREP_IMAGE }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Run Semgrep CE scan
+        run: |
+          semgrep scan \
+            --config auto \
+            --sarif \
+            --output semgrep.sarif \
+            --error \
+            --severity ERROR \
+            --severity WARNING \
             .
 
-      - name: Run Trivy on the built image
-        uses: aquasecurity/trivy-action@master
-        with:
-          scan-type: "image"
-          image-ref: "${{ github.repository }}:${{ github.sha }}"
-          exit-code: "1"
-          severity: "HIGH,CRITICAL"
-          format: "sarif"
-          output: "trivy-image-results.sarif"
-          scanners: "vuln,secret"
-
-      - name: Upload Trivy Image results to GitHub Security tab
+      - name: Upload SARIF to GitHub Security tab
         uses: github/codeql-action/upload-sarif@v3
         if: always()
         with:
-          sarif_file: "trivy-image-results.sarif"
-          category: "trivy-image"
+          sarif_file: semgrep.sarif
+          category: semgrep
 
-  # ─────────────────────────────────────────────
-  # JOB 3: Kubescape — Kubernetes Manifest Scan
-  # Checks your k8s YAML / Helm charts against the
-  # NSA-CISA hardening framework before deploy.
-  # ─────────────────────────────────────────────
-  kubescape-scan:
-    name: "Kubescape · K8s Manifests"
+  # ───────────────────────────────────────────────────────────────
+  # JOB 5 — Checkov: IaC + K8s misconfiguration scanning
+  # Skips cleanly if no IaC files are detected
+  # ───────────────────────────────────────────────────────────────
+  checkov:
+    name: "Checkov · IaC & K8s posture"
     runs-on: ubuntu-latest
-    permissions:
-      security-events: write
-      contents: read
-
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
 
-      - name: Run Kubescape
-        uses: kubescape/github-action@main
-        continue-on-error: true   # collect results even if threshold is breached
-        with:
-          # Point this at your k8s manifests folder.
-          # Change "k8s/" to wherever your YAML files live.
-          files: "k8s/"
-          # Framework to scan against. Options: nsa, mitre, cis-eks,
-          # cis-aks, cis-gke, armobest. NSA is a solid all-rounder.
-          frameworks: "nsa"
-          # Fail if the risk score exceeds this threshold (0-100).
-          # 50 means "fail if more than half the controls are at risk".
-          threshold: 50
-          # Output as SARIF for the GitHub Security tab.
-          format: sarif
-          outputFile: kubescape-results.sarif
-          # Verbose gives you per-control detail in the Actions log.
-          verbose: true
+      - name: Detect IaC or config files
+        id: check-iac
+        run: |
+          if find . \( \
+               -name "*.tf" \
+               -o -name "*.yaml" -o -name "*.yml" \
+               -o -name "Dockerfile*" \
+               -o -name "*.json" \
+             \) -not -path "./.git/*" | grep -q .; then
+            echo "exists=true"  >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Upload Kubescape results to GitHub Security tab
+      - name: Install Checkov (pinned version)
+        if: steps.check-iac.outputs.exists == 'true'
+        run: |
+          pip install checkov==${{ env.CHECKOV_VERSION }} --quiet
+          checkov --version
+
+      - name: Run Checkov scan
+        if: steps.check-iac.outputs.exists == 'true'
+        run: |
+          checkov \
+            --directory . \
+            --framework all \
+            --output sarif \
+            --output-file checkov.sarif \
+            --soft-fail-on MEDIUM \
+            --hard-fail-on HIGH,CRITICAL
+
+      - name: Upload SARIF to GitHub Security tab
         uses: github/codeql-action/upload-sarif@v3
-        if: always()
+        if: steps.check-iac.outputs.exists == 'true' && always()
         with:
-          sarif_file: kubescape-results.sarif
-          category: "kubescape"
+          sarif_file: checkov.sarif
+          category: checkov
+
+  # ───────────────────────────────────────────────────────────────
+  # SECURITY GATE — all 5 jobs must pass before merge is allowed
+  # skipped = no relevant files = OK
+  # failure or cancelled = merge blocked
+  # ───────────────────────────────────────────────────────────────
+  security-gate:
+    name: "Security gate"
+    needs: [gitleaks, grype-fs, grype-image, semgrep, checkov]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Evaluate all scan results
+        run: |
+          GL="${{ needs.gitleaks.result }}"
+          GFS="${{ needs.grype-fs.result }}"
+          GIM="${{ needs.grype-image.result }}"
+          SEM="${{ needs.semgrep.result }}"
+          CHK="${{ needs.checkov.result }}"
+
+          echo "┌─────────────────────────────────────┐"
+          echo "│        Security scan results         │"
+          echo "├─────────────────────────────────────┤"
+          printf "│ %-12s : %s\n" "gitleaks"    "$GL"
+          printf "│ %-12s : %s\n" "grype-fs"    "$GFS"
+          printf "│ %-12s : %s\n" "grype-image" "$GIM"
+          printf "│ %-12s : %s\n" "semgrep"     "$SEM"
+          printf "│ %-12s : %s\n" "checkov"     "$CHK"
+          echo "└─────────────────────────────────────┘"
+
+          FAILED=0
+          for result in "$GL" "$GFS" "$GIM" "$SEM" "$CHK"; do
+            if [[ "$result" == "failure" || "$result" == "cancelled" ]]; then
+              FAILED=1
+            fi
+          done
+
+          if [[ "$FAILED" == "1" ]]; then
+            echo ""
+            echo "::error::One or more security scans failed — merge is blocked."
+            echo "::error::Open the GitHub Security tab for detailed findings."
+            exit 1
+          fi
+
+          echo ""
+          echo "All security checks passed ✓"
