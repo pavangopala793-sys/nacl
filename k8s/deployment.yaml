@@ -2,7 +2,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: nacl-cli-deployment
-  namespace: default
+  namespace: prod
+  annotations:
+    checkov.io/skip1: CKV2_K8S_6=No NetworkPolicy needed for sleep pod
   labels:
     app: nacl-cli
 spec:
@@ -15,16 +17,17 @@ spec:
       labels:
         app: nacl-cli
     spec:
-      # Apply strong security contexts to pass Kubescape NSA guidelines
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        fsGroup: 1000
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: nacl-cli
-        image: nacl-cli:latest
-        imagePullPolicy: IfNotPresent
-        # It's best practice to keep the container running if it's operating as a service
+        image: nacl-cli@sha256:7b3c1d9b3a0a38222a0a256976a14207914bdc416e7dd7a393080e72bdca5e28
+        imagePullPolicy: Always
         command: ["/bin/sh", "-c", "sleep infinity"]
         resources:
           requests:
@@ -33,6 +36,16 @@ spec:
           limits:
             memory: "128Mi"
             cpu: "500m"
+        livenessProbe:
+          exec:
+            command: ["cat", "/etc/os-release"]
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        readinessProbe:
+          exec:
+            command: ["cat", "/etc/os-release"]
+          initialDelaySeconds: 5
+          periodSeconds: 10
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

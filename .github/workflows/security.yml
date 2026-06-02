@@ -71,7 +71,7 @@ jobs:
         # exit-code 1 → fails build when secrets are found
 
       - name: Upload SARIF as build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.1.8
         if: always()
         with:
           name: gitleaks-sarif
@@ -123,14 +123,14 @@ jobs:
             --file grype-fs.sarif
 
       - name: Upload SARIF as build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.1.8
         if: always()
         with:
           name: grype-fs-sarif
           path: grype-fs.sarif
 
       - name: Upload SBOM as build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.1.8
         with:
           name: sbom-${{ github.sha }}
           path: |
@@ -187,14 +187,14 @@ jobs:
             --file grype-image.sarif
 
       - name: Upload SARIF as build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.1.8
         if: steps.check.outputs.exists == 'true' && always()
         with:
           name: grype-image-sarif
           path: grype-image.sarif
 
       - name: Upload image SBOM as build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.1.8
         if: steps.check.outputs.exists == 'true'
         with:
           name: sbom-image-${{ github.sha }}
@@ -226,7 +226,7 @@ jobs:
             .
 
       - name: Upload SARIF as build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.1.8
         if: always()
         with:
           name: semgrep-sarif
@@ -275,7 +275,7 @@ jobs:
             --hard-fail-on HIGH,CRITICAL
 
       - name: Upload SARIF as build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.1.8
         if: steps.check-iac.outputs.exists == 'true' && always()
         with:
           name: checkov-sarif
@@ -293,7 +293,7 @@ jobs:
     if: always()
     steps:
       - name: Download all SARIF artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.1.8
         with:
           pattern: '*-sarif'
           path: sarif-results
