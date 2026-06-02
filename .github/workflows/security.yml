@@ -292,6 +292,48 @@ jobs:
     runs-on: ubuntu-latest
     if: always()
     steps:
+      - name: Download all SARIF artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-sarif'
+          path: sarif-results
+          merge-multiple: true
+        continue-on-error: true
+
+      - name: Generate Markdown Summary
+        run: |
+          python -c '
+          import json, os, glob
+          print("# 🛡️ Security Scan Summary\n")
+          files = sorted(glob.glob("sarif-results/*.sarif"))
+          if not files:
+              print("No SARIF results found to summarize.\n")
+              exit(0)
+          
+          for f in files:
+              try:
+                  with open(f) as file:
+                      data = json.load(file)
+                      name = os.path.basename(f).replace(".sarif", "").upper()
+                      print(f"### 📄 {name}")
+                      runs = data.get("runs", [])
+                      for run in runs:
+                          results = run.get("results", [])
+                          if not results:
+                              print("✅ Clean: No vulnerabilities found.\n")
+                              continue
+                          print("| Rule ID | Severity | Message |")
+                          print("|---|---|---|")
+                          for r in results:
+                              rule = r.get("ruleId", "N/A")
+                              level = r.get("level", "warning")
+                              msg = r.get("message", {}).get("text", "N/A").replace("\n", " ").strip()
+                              print(f"| `{rule}` | {level} | {msg} |")
+                      print("\n")
+              except Exception as e:
+                  print(f"Error parsing {f}: {e}")
+          ' >> $GITHUB_STEP_SUMMARY
+
       - name: Evaluate all scan results
         run: |
           GL="${{ needs.gitleaks.result }}"
