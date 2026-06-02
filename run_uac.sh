@@ -38,10 +38,10 @@ mkdir -p target/e2e_sandbox
 cd target/e2e_sandbox
 
 echo "Executing initial sandboxed workspace generation pass..."
-../../target/debug/gravitas-cli init
+../../target/debug/nacl-cli init
 
 echo "Executing secondary initialization to assert conflict trap..."
-if ! ../../target/debug/gravitas-cli init 2> err.log; then
+if ! ../../target/debug/nacl-cli init 2> err.log; then
   echo "CLI successfully intercepted and blocked duplicate initialization."
   cat err.log
   grep -q "Error: Workspace files already exist" err.log
@@ -52,7 +52,7 @@ fi
 
 echo "=> E2E Simulation - Sandboxed Force Overwrite Verification"
 echo "Attempting forced initialization override inside sandbox..."
-../../target/debug/gravitas-cli init --force
+../../target/debug/nacl-cli init --force
 echo "Forced overwrite completed successfully. Strict UAC standards satisfied."
 cd ../..
 

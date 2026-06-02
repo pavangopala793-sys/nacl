@@ -7,15 +7,15 @@
     clippy::unused_self,
     clippy::cast_possible_wrap
 )]
-// nayow-engine: Core Proprietary IP Layer (Compiler, Graph Diffing, Tokenizer, Dynamic DDL generator).
+// nacl-engine: Core Proprietary IP Layer (Compiler, Graph Diffing, Tokenizer, Dynamic DDL generator).
 
-use nayow_sal::StorageAbstraction;
+use nacl_sal::StorageAbstraction;
 
-pub struct NayowEngine<S: StorageAbstraction> {
+pub struct NaclEngine<S: StorageAbstraction> {
     pub storage: S,
 }
 
-impl<S: StorageAbstraction> NayowEngine<S> {
+impl<S: StorageAbstraction> NaclEngine<S> {
     pub fn new(storage: S) -> Self {
         Self { storage }
     }
@@ -28,7 +28,7 @@ impl<S: StorageAbstraction> NayowEngine<S> {
     }
 }
 
-use nayow_sal::executor::DdlExecutor;
+use nacl_sal::executor::DdlExecutor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -37,11 +37,11 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-pub struct NayowExecutor {
+pub struct NaclExecutor {
     executor: Arc<dyn DdlExecutor>,
 }
 
-impl NayowExecutor {
+impl NaclExecutor {
     pub fn new(executor: Arc<dyn DdlExecutor>) -> Self {
         Self { executor }
     }
@@ -52,7 +52,7 @@ impl NayowExecutor {
         self.executor
             .execute_mutation(compiled_sql, 2000)
             .await
-            .map_err(|e| format!("Nayow Governance Gateway triggered rollback: {e:?}"))?;
+            .map_err(|e| format!("Nacl Governance Gateway triggered rollback: {e:?}"))?;
 
         Ok(())
     }
@@ -116,7 +116,7 @@ pub fn validate_engine_state(ledger: &LineageLedger) -> Result<(), LedgerError> 
 }
 
 pub use error::{GovernanceError, LedgerError};
-pub use governance::NayowGovernanceGate;
+pub use governance::NaclGovernanceGate;
 
 pub trait LineageOrchestrator {
     /// Loads and verifies the schema layout of the lineage JSON file
@@ -273,6 +273,84 @@ impl crate::compiler::graph::LineageLedger for LineageLedger {
     }
 }
 
+use crate::compiler::plan::ExecutionPlan;
+use nacl_sal::SalError;
+
+pub struct StatelessStorage;
+impl StorageAbstraction for StatelessStorage {
+    fn query(&self, _q: &str) -> Result<String, SalError> {
+        Ok(String::new())
+    }
+}
+
+impl Default for NaclEngine<StatelessStorage> {
+    fn default() -> Self {
+        Self { storage: StatelessStorage }
+    }
+}
+
+impl<S: StorageAbstraction> NaclEngine<S> {
+    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::unused_async)]
+    pub async fn plan(&self, source_code: &str) -> Result<ExecutionPlan, String> {
+        let tokens = crate::compiler::tokenizer::Tokenizer::new(source_code);
+        let mut tokens_vec = Vec::new();
+        let mut t = tokens;
+        while let Ok(Some(token)) = t.next_token() {
+            tokens_vec.push(token);
+        }
+        let mut parser = crate::compiler::parser::Parser::new(tokens_vec.clone().into_iter(), 100);
+        let root = parser.parse_expression(0).unwrap_or(crate::compiler::parser::NodeId(0));
+        let _res = parser.finish(vec![root]);
+
+        let mut plan = ExecutionPlan::new();
+
+        // Basic AST mapping: iterate tokens to find table and column definitions
+        let mut current_table: Option<String> = None;
+        let mut i = 0;
+        while i < tokens_vec.len() {
+            let kind = tokens_vec[i].kind;
+
+            if kind == crate::compiler::tokenizer::TokenKind::Table {
+                if i + 1 < tokens_vec.len() {
+                    let next_kind = tokens_vec[i + 1].kind;
+                    if next_kind == crate::compiler::tokenizer::TokenKind::StringLiteral
+                        || next_kind == crate::compiler::tokenizer::TokenKind::Identifier
+                    {
+                        let table_name =
+                            tokens_vec[i + 1].lexeme.trim_matches('"').trim_matches('\'');
+                        plan.push(crate::compiler::mutation::SchemaMutation::CreateTable {
+                            name: table_name.to_string(),
+                        });
+                        current_table = Some(table_name.to_string());
+                    }
+                }
+            } else if kind == crate::compiler::tokenizer::TokenKind::Column {
+                if let Some(ref tbl) = current_table {
+                    if i + 1 < tokens_vec.len() {
+                        let next_kind = tokens_vec[i + 1].kind;
+                        if next_kind == crate::compiler::tokenizer::TokenKind::StringLiteral
+                            || next_kind == crate::compiler::tokenizer::TokenKind::Identifier
+                        {
+                            let col_name =
+                                tokens_vec[i + 1].lexeme.trim_matches('"').trim_matches('\'');
+                            plan.push(crate::compiler::mutation::SchemaMutation::AddColumn {
+                                table_name: tbl.clone(),
+                                column_name: col_name.to_string(),
+                                data_type: crate::compiler::dialect::ColumnType::String(Some(255)), // Mock type for now
+                            });
+                        }
+                    }
+                }
+            } else if kind == crate::compiler::tokenizer::TokenKind::RightBrace {
+                current_table = None;
+            }
+
+            i += 1;
+        }
+
+        Ok(plan)
+    }
+}
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,
@@ -448,7 +526,7 @@ mod tests {
 
     struct MockStorage;
     impl StorageAbstraction for MockStorage {
-        fn query(&self, _query_string: &str) -> Result<String, nayow_sal::SalError> {
+        fn query(&self, _query_string: &str) -> Result<String, nacl_sal::SalError> {
             Ok("mocked".to_string())
         }
     }
@@ -462,7 +540,7 @@ mod tests {
     #[test]
     fn test_empty_compile_error() {
         let storage = MockStorage;
-        let engine = NayowEngine::new(storage);
+        let engine = NaclEngine::new(storage);
         let res = engine.compile("");
         assert!(res.is_err());
     }
@@ -470,7 +548,7 @@ mod tests {
     #[test]
     fn test_compile_success() {
         let storage = MockStorage;
-        let engine = NayowEngine::new(storage);
+        let engine = NaclEngine::new(storage);
         let res = engine.compile("CREATE TABLE");
         assert!(res.is_ok());
     }
@@ -533,7 +611,7 @@ mod tests {
     }
 
     use async_trait::async_trait;
-    use nayow_sal::executor::{DdlExecutor, ExecutorError};
+    use nacl_sal::executor::{DdlExecutor, ExecutorError};
 
     struct MockDdlExecutor;
 
@@ -553,86 +631,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_nayow_engine_apply_plan_success() {
+    async fn test_nacl_engine_apply_plan_success() {
         let executor = std::sync::Arc::new(MockDdlExecutor);
-        let engine = NayowExecutor::new(executor);
+        let engine = NaclExecutor::new(executor);
         let result = engine.apply_plan("CREATE TABLE valid;").await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
-    async fn test_nayow_engine_apply_plan_failure() {
+    async fn test_nacl_engine_apply_plan_failure() {
         let executor = std::sync::Arc::new(MockDdlExecutor);
-        let engine = NayowExecutor::new(executor);
+        let engine = NaclExecutor::new(executor);
         let result = engine.apply_plan("FAIL").await;
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("Nayow Governance Gateway triggered rollback"));
-    }
-}
-use nayow_sal::SalError;
-use crate::compiler::plan::ExecutionPlan;
-
-pub struct StatelessStorage;
-impl StorageAbstraction for StatelessStorage {
-    fn query(&self, _q: &str) -> Result<String, SalError> { Ok(String::new()) }
-}
-
-impl Default for NayowEngine<StatelessStorage> {
-    fn default() -> Self {
-        Self { storage: StatelessStorage }
-    }
-}
-
-impl<S: StorageAbstraction> NayowEngine<S> {
-    pub async fn plan(&self, source_code: &str) -> Result<ExecutionPlan, String> {
-        let tokens = crate::compiler::tokenizer::Tokenizer::new(source_code);
-        let mut tokens_vec = Vec::new();
-        let mut t = tokens;
-        while let Ok(Some(token)) = t.next_token() {
-            tokens_vec.push(token);
-        }
-        let mut parser = crate::compiler::parser::Parser::new(tokens_vec.clone().into_iter(), 100);
-        let root = parser.parse_expression(0).unwrap_or(crate::compiler::parser::NodeId(0));
-        let _res = parser.finish(vec![root]);
-        
-        let mut plan = ExecutionPlan::new();
-        
-        // Basic AST mapping: iterate tokens to find table and column definitions
-        let mut current_table: Option<String> = None;
-        let mut i = 0;
-        while i < tokens_vec.len() {
-            let kind = tokens_vec[i].kind;
-            
-            if kind == crate::compiler::tokenizer::TokenKind::Table {
-                if i + 1 < tokens_vec.len() {
-                    let next_kind = tokens_vec[i+1].kind;
-                    if next_kind == crate::compiler::tokenizer::TokenKind::StringLiteral || next_kind == crate::compiler::tokenizer::TokenKind::Identifier {
-                        let table_name = tokens_vec[i+1].lexeme.trim_matches('"').trim_matches('\'');
-                        plan.push(crate::compiler::mutation::SchemaMutation::CreateTable { name: table_name.to_string() });
-                        current_table = Some(table_name.to_string());
-                    }
-                }
-            } else if kind == crate::compiler::tokenizer::TokenKind::Column {
-                if let Some(ref tbl) = current_table {
-                    if i + 1 < tokens_vec.len() {
-                        let next_kind = tokens_vec[i+1].kind;
-                        if next_kind == crate::compiler::tokenizer::TokenKind::StringLiteral || next_kind == crate::compiler::tokenizer::TokenKind::Identifier {
-                            let col_name = tokens_vec[i+1].lexeme.trim_matches('"').trim_matches('\'');
-                            plan.push(crate::compiler::mutation::SchemaMutation::AddColumn {
-                                table_name: tbl.clone(),
-                                column_name: col_name.to_string(),
-                                data_type: crate::compiler::dialect::ColumnType::String(Some(255)), // Mock type for now
-                            });
-                        }
-                    }
-                }
-            } else if kind == crate::compiler::tokenizer::TokenKind::RightBrace {
-                current_table = None;
-            }
-            
-            i += 1;
-        }
-        
-        Ok(plan)
+        assert!(result.unwrap_err().contains("Nacl Governance Gateway triggered rollback"));
     }
 }

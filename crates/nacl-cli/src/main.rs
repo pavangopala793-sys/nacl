@@ -26,12 +26,12 @@ use std::fs;
 use std::sync::Arc;
 
 // Injecting the core architectural boundaries
-use nayow_engine::NayowEngine;
 use crate::pool::PostgresExecutor;
+use nacl_engine::NaclEngine;
 
 #[derive(Parser)]
-#[command(name = "nayow")]
-#[command(about = "Nayow Bootstrap CLI", version)]
+#[command(name = "nacl")]
+#[command(about = "Nacl Bootstrap CLI", version)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -72,7 +72,7 @@ async fn main() {
 
     let result = match cli.command {
         Commands::Init { force } => {
-            println!("{}", "=> Initializing Nayow workspace...".cyan().bold());
+            println!("{}", "=> Initializing Nacl workspace...".cyan().bold());
             let res = commands::run_init(force);
             if res.is_ok() {
                 println!(
@@ -83,7 +83,7 @@ async fn main() {
             res
         }
         Commands::Bootstrap { dsn, schema } => commands::run_bootstrap_cmd(dsn, schema).await,
-        
+
         Commands::Plan => run_plan().await,
         Commands::Apply { dsn } => run_apply(dsn).await,
     };
@@ -104,21 +104,21 @@ async fn main() {
 
 async fn run_plan() -> Result<(), String> {
     println!("{}", "=> Compiling Deterministic Execution Plan...".cyan().bold());
-    
+
     // 1. Read the declarative target state
     let schema_content = fs::read_to_string("schema.infra")
         .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
-    
+
     // 2. Initialize the stateless compiler
-    let engine = NayowEngine::default();
-    
+    let engine = NaclEngine::default();
+
     // 3. Compute the topological diff (Target State - Current State)
     match engine.plan(&schema_content).await {
         Ok(plan) => {
-            println!("\nNayow will perform the following actions:\n");
+            println!("\nNacl will perform the following actions:\n");
             // Renders the AST changes (e.g., + CREATE, ~ MODIFY, - DROP)
             println!("{}", plan.render_diff());
-            println!("\n{}", "To safely execute this plan, run `nayow-cli apply`".dimmed());
+            println!("\n{}", "To safely execute this plan, run `nacl-cli apply`".dimmed());
             Ok(())
         }
         Err(e) => Err(format!("AST Compilation failed: {e}")),
@@ -127,27 +127,27 @@ async fn run_plan() -> Result<(), String> {
 
 async fn run_apply(dsn: String) -> Result<(), String> {
     println!("{}", "=> Acquiring execution lock on target database...".cyan().bold());
-    
+
     // 1. Establish the bounded connection pool via the Storage Abstraction Layer
-    let executor = PostgresExecutor::new(&dsn, 10)
-        .map_err(|e| format!("Pool Initialization Error: {e}"))?;
-    
+    let executor =
+        PostgresExecutor::new(&dsn, 10).map_err(|e| format!("Pool Initialization Error: {e}"))?;
+
     // 2. Read schema and generate execution plan
     let schema_content = fs::read_to_string("schema.infra")
         .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
-        
-    let engine = NayowEngine::default();
-    let plan = engine.plan(&schema_content).await
-        .map_err(|e| format!("AST Compilation failed: {e}"))?;
-        
-    let sql = plan.compile_mutations(&nayow_engine::compiler::dialect::PostgresDialect);
-    
+
+    let engine = NaclEngine::default();
+    let plan =
+        engine.plan(&schema_content).await.map_err(|e| format!("AST Compilation failed: {e}"))?;
+
+    let sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect);
+
     // 3. Inject the physical executor into the analytical engine
-    let nayow = nayow_engine::NayowExecutor::new(Arc::new(executor));
-    
+    let nacl = nacl_engine::NaclExecutor::new(Arc::new(executor));
+
     // 4. Execute the DAG safely over the network boundary
-    match nayow.apply_plan(&sql).await {
-        Ok(_) => {
+    match nacl.apply_plan(&sql).await {
+        Ok(()) => {
             println!(
                 "{}",
                 "[✓] Agentic Firewall passed. Migrations executed safely.".green().bold()

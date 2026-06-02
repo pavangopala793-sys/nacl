@@ -1,8 +1,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use nayow_engine::{NayowEngine, LineageLedger, LineageOrchestrator};
-use nayow_sal::StorageAbstraction;
+use nacl_engine::{NaclEngine, LineageLedger, LineageOrchestrator};
+use nacl_sal::StorageAbstraction;
 
 struct MockStorage;
 
@@ -15,7 +15,7 @@ impl StorageAbstraction for MockStorage {
 fuzz_target!(|data: &[u8]| {
     // 1. Stress test the core string compilation logic
     if let Ok(s) = std::str::from_utf8(data) {
-        let engine = NayowEngine::new(MockStorage);
+        let engine = NaclEngine::new(MockStorage);
         let _ = engine.compile(s);
     }
 

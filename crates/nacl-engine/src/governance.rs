@@ -3,9 +3,9 @@ use crate::LineageLedger;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use std::collections::HashSet;
 
-pub struct NayowGovernanceGate;
+pub struct NaclGovernanceGate;
 
-impl NayowGovernanceGate {
+impl NaclGovernanceGate {
     /// Evaluates the input signature list against the trusted admin array.
     /// Rejects duplicates, malformed bytes, and weak curve torsion points natively.
     pub fn verify_signature_bundle(
@@ -157,7 +157,7 @@ mod tests {
         let raw_sigs = vec![(pk1_hex, sig1_hex), (pk2_hex, sig2_hex)];
 
         let result =
-            NayowGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs, true, None);
+            NaclGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs, true, None);
 
         assert!(result.is_ok());
     }
@@ -179,7 +179,7 @@ mod tests {
         let raw_sigs = vec![(pk1_hex, sig1_hex)];
 
         let result =
-            NayowGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs, true, None);
+            NaclGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs, true, None);
 
         assert!(matches!(
             result,
@@ -202,7 +202,7 @@ mod tests {
         let raw_sigs = vec![(pk1_hex.clone(), sig1_hex.clone()), (pk1_hex, sig1_hex)];
 
         let result =
-            NayowGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs, true, None);
+            NaclGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs, true, None);
 
         assert!(matches!(
             result,
@@ -221,7 +221,7 @@ mod tests {
         ];
 
         let result =
-            NayowGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs, true, None);
+            NaclGovernanceGate::verify_signature_bundle(&ledger, payload, raw_sigs, true, None);
 
         assert!(matches!(result, Err(LedgerError::Governance(_))));
     }
@@ -231,7 +231,7 @@ mod tests {
         let ledger = setup_test_ledger(2, vec![]);
         let payload = b"migration_payload_with_allow_data_loss";
 
-        let result = NayowGovernanceGate::verify_signature_bundle(
+        let result = NaclGovernanceGate::verify_signature_bundle(
             &ledger,
             payload,
             vec![],
@@ -241,7 +241,7 @@ mod tests {
 
         assert!(matches!(result, Err(LedgerError::EmergencyBypassTriggered { ticket_id: _ })));
 
-        let empty_result = NayowGovernanceGate::verify_signature_bundle(
+        let empty_result = NaclGovernanceGate::verify_signature_bundle(
             &ledger,
             payload,
             vec![],
@@ -262,7 +262,7 @@ mod tests {
 
         // Setup ledger where pk1 is NOT in trusted keys
         let ledger = setup_test_ledger(1, vec!["untrusted_key_hex".to_string()]);
-        let result = NayowGovernanceGate::verify_signature_bundle(
+        let result = NaclGovernanceGate::verify_signature_bundle(
             &ledger,
             payload,
             vec![(pk1_hex, sig1_hex)],
@@ -278,13 +278,8 @@ mod tests {
     #[test]
     fn test_no_auth_required() {
         let ledger = setup_test_ledger(1, vec![]);
-        let result = NayowGovernanceGate::verify_signature_bundle(
-            &ledger,
-            b"payload",
-            vec![],
-            false,
-            None,
-        );
+        let result =
+            NaclGovernanceGate::verify_signature_bundle(&ledger, b"payload", vec![], false, None);
         assert!(result.is_ok());
     }
 
@@ -293,9 +288,8 @@ mod tests {
         let pk_hex = "0000000000000000000000000000000000000000000000000000000000000000".to_string();
         let ledger = setup_test_ledger(2, vec![pk_hex.clone()]);
         let raw_sigs = vec![(pk_hex, "invalid_hex_sig".to_string())];
-        let result = NayowGovernanceGate::verify_signature_bundle(
-            &ledger, b"payload", raw_sigs, true, None,
-        );
+        let result =
+            NaclGovernanceGate::verify_signature_bundle(&ledger, b"payload", raw_sigs, true, None);
         match result {
             Err(LedgerError::Governance(msg)) => {
                 assert!(msg.contains("Invalid Sig"));
@@ -319,7 +313,7 @@ mod tests {
         let sig2 = hex::encode(key2.sign(payload).to_bytes());
         let sig3 = hex::encode(key3.sign(payload).to_bytes());
         let raw_sigs = vec![(pk1, sig1), (pk2, sig2), (pk3, sig3)];
-        assert!(NayowGovernanceGate::verify_signature_bundle(
+        assert!(NaclGovernanceGate::verify_signature_bundle(
             &ledger, payload, raw_sigs, true, None
         )
         .is_ok());
@@ -339,30 +333,30 @@ mod tests {
         let sig_short = "00";
 
         let raw_sigs1 = vec![("invalid".to_string(), "00".to_string())];
-        assert!(NayowGovernanceGate::verify_signature_bundle(
+        assert!(NaclGovernanceGate::verify_signature_bundle(
             &ledger, payload, raw_sigs1, true, None
         )
         .is_err());
 
         let raw_sigs2 = vec![("00".to_string(), "00".to_string())];
-        assert!(NayowGovernanceGate::verify_signature_bundle(
+        assert!(NaclGovernanceGate::verify_signature_bundle(
             &ledger, payload, raw_sigs2, true, None
         )
         .is_err());
 
         let raw_sigs3 = vec![(valid_pk.clone(), sig_invalid_hex.to_string())];
-        assert!(NayowGovernanceGate::verify_signature_bundle(
+        assert!(NaclGovernanceGate::verify_signature_bundle(
             &ledger, payload, raw_sigs3, true, None
         )
         .is_err());
 
         let raw_sigs4 = vec![(valid_pk.clone(), sig_short.to_string())];
-        assert!(NayowGovernanceGate::verify_signature_bundle(
+        assert!(NaclGovernanceGate::verify_signature_bundle(
             &ledger, payload, raw_sigs4, true, None
         )
         .is_err());
 
-        assert!(NayowGovernanceGate::verify_signature_bundle(
+        assert!(NaclGovernanceGate::verify_signature_bundle(
             &ledger,
             payload,
             vec![],

@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/nayow-cli",
-    "crates/nayow-engine",
-    "crates/nayow-sal",
-    "crates/nayow-proto",
+    "crates/nacl-cli",
+    "crates/nacl-engine",
+    "crates/nacl-sal",
+    "crates/nacl-proto",
 ]
 
 [workspace.package]
@@ -43,7 +43,7 @@ hex = "0.4"
 dotenvy = "0.15"
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 rand_core = "0.6.4"
-nayow-proto = { path = "crates/nayow-proto" }
-nayow-sal = { path = "crates/nayow-sal" }
-nayow-engine = { path = "crates/nayow-engine" }
+nacl-proto = { path = "crates/nacl-proto" }
+nacl-sal = { path = "crates/nacl-sal" }
+nacl-engine = { path = "crates/nacl-engine" }
 

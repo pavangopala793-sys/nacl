@@ -1,8 +1,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use nayow_engine::compiler::tokenizer::Tokenizer;
-use nayow_engine::compiler::parser::Parser;
+use nacl_engine::compiler::tokenizer::Tokenizer;
+use nacl_engine::compiler::parser::Parser;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(s) = std::str::from_utf8(data) {

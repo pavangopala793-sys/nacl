@@ -69,25 +69,27 @@ impl ExecutionPlan {
         script
     }
 
+    #[must_use]
     pub fn render_diff(&self) -> String {
+        use std::fmt::Write;
         if self.mutations.is_empty() {
             return String::from("  No changes detected.");
         }
-        
+
         let mut diff = String::new();
         for mutation in &self.mutations {
             match mutation {
                 SchemaMutation::CreateTable { name } => {
-                    diff.push_str(&format!("  + CREATE Table '{}'\n", name));
+                    let _ = writeln!(diff, "  + CREATE Table '{name}'");
                 }
                 SchemaMutation::DropTable { name } => {
-                    diff.push_str(&format!("  - DROP Table '{}'\n", name));
+                    let _ = writeln!(diff, "  - DROP Table '{name}'");
                 }
                 SchemaMutation::AddColumn { table_name, column_name, .. } => {
-                    diff.push_str(&format!("  + ADD Column '{}' to '{}'\n", column_name, table_name));
+                    let _ = writeln!(diff, "  + ADD Column '{column_name}' to '{table_name}'");
                 }
                 SchemaMutation::DropColumn { table_name, column_name } => {
-                    diff.push_str(&format!("  - DROP Column '{}' from '{}'\n", column_name, table_name));
+                    let _ = writeln!(diff, "  - DROP Column '{column_name}' from '{table_name}'");
                 }
             }
         }

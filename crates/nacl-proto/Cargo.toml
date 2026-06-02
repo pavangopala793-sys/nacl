@@ -1,5 +1,5 @@
 [package]
-name = "nayow-proto"
+name = "nacl-proto"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

@@ -1,5 +1,5 @@
 [package]
-name = "nayow-cli"
+name = "nacl-cli"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -10,8 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-nayow-engine = { path = "../nayow-engine" }
-nayow-sal = { path = "../nayow-sal" }
+nacl-engine = { path = "../nacl-engine" }
+nacl-sal = { path = "../nacl-sal" }
 tokio = { workspace = true }
 clap = { workspace = true }
 sqlx = { workspace = true }

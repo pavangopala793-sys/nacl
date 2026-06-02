@@ -53,10 +53,10 @@ jobs:
           cd target/e2e_sandbox
           
           echo "Executing initial sandboxed workspace generation pass..."
-          ../../target/debug/nayow-cli init
+          ../../target/debug/nacl-cli init
           
           echo "Executing secondary initialization to assert conflict trap..."
-          if ! ../../target/debug/nayow-cli init 2> err.log; then
+          if ! ../../target/debug/nacl-cli init 2> err.log; then
             echo "CLI successfully intercepted and blocked duplicate initialization."
             cat err.log
             grep -q "Error: Workspace files already exist" err.log
@@ -69,7 +69,7 @@ jobs:
         run: |
           cd target/e2e_sandbox
           echo "Attempting forced initialization override inside sandbox..."
-          ../../target/debug/nayow-cli init --force
+          ../../target/debug/nacl-cli init --force
           echo "Forced overwrite completed successfully. Strict UAC standards satisfied."
 
 
@@ -98,7 +98,7 @@ Lead Infrastructure Architect / SRE Cohort
 Dependencies
 None (Root Milestone)
 1. Problem Statement
-Building a high-performance database orchestrator requires a strict separation of concerns from the very first commit. If the proprietary compiler core (nayow-engine) is permitted to directly import lower-level system virtualization APIs, cloud clients, or specific third-party storage drivers (like our open-source Neon or Docker engine hooks), the software architecture faces immediate risks:
+Building a high-performance database orchestrator requires a strict separation of concerns from the very first commit. If the proprietary compiler core (nacl-engine) is permitted to directly import lower-level system virtualization APIs, cloud clients, or specific third-party storage drivers (like our open-source Neon or Docker engine hooks), the software architecture faces immediate risks:
 IP Contamination: Open-source storage dependencies will structurally bleed into our unique agentic compilation layer, making independent proprietary licensing or legal patent profiling highly difficult.
 Developer Blocking: A cohort of 3 Senior Rust/SRE Engineers working inside a monolithic layout will experience immediate Git merge conflicts, compilation friction, and circular workspace dependency loops on day one.
 State Drift at $t=0$: Without a deterministic configuration and evolution metadata skeleton present at genesis, downstream parsing and graph validation modules lack an immutable state target, breaking baseline repeatability.
@@ -125,21 +125,21 @@ The cargo workspace structure is explicitly engineered to represent a directed a
 
 
 
-          ┌─────────────────────────────────────────┐          │              nayow-cli               │          └────────────┬────────────────────┬───────┘                       │ Imports            │ Imports          ┌────────────▼───┐                │          │   nayow-    │                │          │    engine      │                │          └────────────┬───┘                │                       │ Imports            │          ┌────────────▼────────────────────▼───────┐          │              nayow-sal               │          └────────────────────┬────────────────────┘                               │ Imports          ┌────────────────────▼────────────────────┐          │             nayow-proto              │          └─────────────────────────────────────────┘
+          ┌─────────────────────────────────────────┐          │              nacl-cli               │          └────────────┬────────────────────┬───────┘                       │ Imports            │ Imports          ┌────────────▼───┐                │          │   nacl-    │                │          │    engine      │                │          └────────────┬───┘                │                       │ Imports            │          ┌────────────▼────────────────────▼───────┐          │              nacl-sal               │          └────────────────────┬────────────────────┘                               │ Imports          ┌────────────────────▼────────────────────┐          │             nacl-proto              │          └─────────────────────────────────────────┘
 Architectural Sub-Crate Matrix
 Crate Directory
 Structural Scope
 Permitted Upstream Dependencies
-crates/nayow-cli
+crates/nacl-cli
 Human/Agent entrypoint, command-line arguments, terminal formatting.
-nayow-engine, nayow-sal
-crates/nayow-engine
+nacl-engine, nacl-sal
+crates/nacl-engine
 Core Proprietary IP Layer. LL(1) Compiler, Graph Diffing, Tokenizer, Dynamic DDL generator.
-nayow-sal (Strictly restricted from viewing nayow-cli)
-crates/nayow-sal
+nacl-sal (Strictly restricted from viewing nacl-cli)
+crates/nacl-sal
 Storage Abstraction Layer (SAL). Abstract traits and mock virtualization boundaries.
-nayow-proto
-crates/nayow-proto
+nacl-proto
+crates/nacl-proto
 Shared gRPC/Protobuf definitions for external runtime coordination.
 None (Leaves of the dependency graph)
 5. Technical Requirements
@@ -156,7 +156,7 @@ The successful execution of this ticket must generate the following physical rep
 
 
 Plaintext
-.├── Cargo.toml                  # Root Workspace Configuration├── clippy.toml                 # Workspace Linter System Rules├── rustfmt.toml                # Unified Code Formatting Engine Config├── schema.infra                # The Core Declarative Configuration File (Target State)├── schema.lineage.json         # The Version-Controlled Cryptographic Evolution Ledger├── .github/│   └── workflows/│       └── ci.yml              # CI/CD Validation Pipeline (Test, Lint, Build)└── crates/    ├── nayow-cli/    │   ├── Cargo.toml    │   └── src/main.rs         # Entrypoint stub    ├── nayow-engine/    │   ├── Cargo.toml    │   └── src/lib.rs          # Compiler core stub    ├── nayow-sal/    │   ├── Cargo.toml    │   └── src/lib.rs          # Storage Trait stub    └── nayow-proto/        ├── Cargo.toml        └── src/lib.rs          # Serialization stub
+.├── Cargo.toml                  # Root Workspace Configuration├── clippy.toml                 # Workspace Linter System Rules├── rustfmt.toml                # Unified Code Formatting Engine Config├── schema.infra                # The Core Declarative Configuration File (Target State)├── schema.lineage.json         # The Version-Controlled Cryptographic Evolution Ledger├── .github/│   └── workflows/│       └── ci.yml              # CI/CD Validation Pipeline (Test, Lint, Build)└── crates/    ├── nacl-cli/    │   ├── Cargo.toml    │   └── src/main.rs         # Entrypoint stub    ├── nacl-engine/    │   ├── Cargo.toml    │   └── src/lib.rs          # Compiler core stub    ├── nacl-sal/    │   ├── Cargo.toml    │   └── src/lib.rs          # Storage Trait stub    └── nacl-proto/        ├── Cargo.toml        └── src/lib.rs          # Serialization stub
 7. Acceptance Criteria (BDD Specification)
 Scenario 1: Parent Workspace Target Build Isolation
 
@@ -169,7 +169,7 @@ Scenario 2: Code Quality and Lint Validation Pass
 
 
 Gherkin
-Given modified files present inside the `crates/nayow-engine` layerWhen the automated CI system runs `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings`Then the build passes with zero style or optimization warningsAnd any explicit instance of `.unwrap()` blocks the pipeline run immediately
+Given modified files present inside the `crates/nacl-engine` layerWhen the automated CI system runs `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings`Then the build passes with zero style or optimization warningsAnd any explicit instance of `.unwrap()` blocks the pipeline run immediately
 Scenario 3: Initial State Skeletons Verification
 
 
@@ -178,11 +178,11 @@ Gherkin
 Given the repository root state files at the initialization milestoneWhen checking the physical file contents of `schema.lineage.json` and `schema.infra`Then `schema.infra` contains the required documentation headers defining our grammar versionAnd `schema.lineage.json` contains a valid, clean JSON root skeleton structure: `{"lineage_version": "1.0", "epochs": []}`
 8. Risks, Vulnerabilities, & Technical Mitigations
 Risk 1: Circular Dependency Failures
-Vulnerability: Downstream engineers accidentally configure nayow-sal to depend directly on parsing models inside nayow-engine, creating a compilation-breaking circular loop.
-Mitigation: The architecture enforces a strict downward-only import rule in the workspace manifests. nayow-engine can only consume abstract traits from nayow-sal. No concrete driver details are permitted visibility into the engine.
+Vulnerability: Downstream engineers accidentally configure nacl-sal to depend directly on parsing models inside nacl-engine, creating a compilation-breaking circular loop.
+Mitigation: The architecture enforces a strict downward-only import rule in the workspace manifests. nacl-engine can only consume abstract traits from nacl-sal. No concrete driver details are permitted visibility into the engine.
 Risk 2: Linux Loop/Docker Dependency Lock-in on Local OS
 Vulnerability: Local developer environments running macOS or Windows hypervisors fail to compile low-level storage primitives because the Linux overlay2 storage engine depends on native host kernel capabilities.
-Mitigation: Ticket GRAV-001 initializes the crates with platform-independent placeholder definitions. We ensure that our core compiler structures can build cleanly on all operating systems, isolating the platform-specific VFS container code safely inside conditional target compilation blocks (#[cfg(target_os = "linux")]) within the nayow-sal crate later.
+Mitigation: Ticket GRAV-001 initializes the crates with platform-independent placeholder definitions. We ensure that our core compiler structures can build cleanly on all operating systems, isolating the platform-specific VFS container code safely inside conditional target compilation blocks (#[cfg(target_os = "linux")]) within the nacl-sal crate later.
 
 
 --- TAB END: GRAV-001 ---
@@ -191,7 +191,7 @@ Mitigation: Ticket GRAV-001 initializes the crates with platform-independent pla
 
 --- TAB START: GRAV-002 ---
 
-GRAV-002 · Nayow Bootstrap CLI
+GRAV-002 · Nacl Bootstrap CLI
 Field
 Value
 Ticket Type
@@ -209,12 +209,12 @@ Lead Infrastructure Architect
 Dependencies
 GRAV-001 (Rust Workspace & CI Scaffold)
 1. Objective
-Build the nayow CLI tool. This is the user-facing entrypoint for the orchestration engine. It facilitates the "Day One" legacy onboarding process by transforming an existing PostgreSQL catalog into the declarative Nayow schema.infra state. This ticket implements the surjective mapping ($\psi_{\text{ext}}$) defined in PRD Section 3.5.
+Build the nacl CLI tool. This is the user-facing entrypoint for the orchestration engine. It facilitates the "Day One" legacy onboarding process by transforming an existing PostgreSQL catalog into the declarative Nacl schema.infra state. This ticket implements the surjective mapping ($\psi_{\text{ext}}$) defined in PRD Section 3.5.
 2. Technical Specification
 A. Command Interface (clap integration)
 The CLI must be implemented using clap for high-performance argument parsing:
-nayow init: Generates the empty workspace skeleton files (schema.infra, schema.lineage.json).
-nayow bootstrap --dsn <POSTGRES_URL>: Connects to the target database, maps the catalog, and generates the baseline $G_0$ state.
+nacl init: Generates the empty workspace skeleton files (schema.infra, schema.lineage.json).
+nacl bootstrap --dsn <POSTGRES_URL>: Connects to the target database, maps the catalog, and generates the baseline $G_0$ state.
 B. The Surjective Mapping Engine ($\psi_{\text{ext}}$)
 The bootstrap command is the implementation of the PRD surjective mapping boundary. It must adhere to the following logic:
 Catalog Introspection: Utilize sqlx (async) to query pg_class, pg_attribute, pg_constraint, and pg_index.
@@ -231,23 +231,23 @@ Idempotency: init must not overwrite existing configuration files without the --
 4. Acceptance Criteria (BDD Specification)
 Scenario 1: Workspace Initialization
 Given an empty repository (initialized via GRAV-001).
-When a user executes nayow init.
+When a user executes nacl init.
 Then the CLI generates the skeleton schema.infra and schema.lineage.json files.
 And the files contain the correct documentation headers defining our grammar version.
 Scenario 2: Legacy Database Onboarding
 Given a PostgreSQL database with a standard schema (e.g., users, posts).
-When the user executes nayow bootstrap --dsn <URL>.
+When the user executes nacl bootstrap --dsn <URL>.
 Then the engine successfully introspects the catalog.
 And schema.infra is populated with the corresponding table and column definitions.
 And the initial cryptographic snapshot is recorded in schema.lineage.json.
 Scenario 3: Passthrough Warning
 Given a database utilizing Foreign Data Wrappers (FDW).
-When the user runs nayow bootstrap.
+When the user runs nacl bootstrap.
 Then the CLI emits a [WARNING] to stderr explaining the passthrough status.
 And the FDW configuration is registered as an immutable byte-block in schema.lineage.json.
 5. Risks & Mitigations
 Risk: PostgreSQL version mismatch.
-Mitigation: Implement a runtime check against version(). Nayow v8.1 mandates PG v14+. Exit with a clean "Unsupported Version" error if the target database is older.
+Mitigation: Implement a runtime check against version(). Nacl v8.1 mandates PG v14+. Exit with a clean "Unsupported Version" error if the target database is older.
 Risk: Credential leak.
 Mitigation: Prioritize DATABASE_URL environment variables or .env files over raw CLI arguments to keep credentials out of bash history.
 
@@ -285,7 +285,7 @@ Additionally, to eliminate the **Orphan Epoch Vulnerability**, each epoch explic
 
 2. Technical Specification & Data Structures
 
-The ledger must be implemented in `crates/nayow-engine` using `serde` with strict ordering attributes to guarantee deterministic serialization footprints across platforms.
+The ledger must be implemented in `crates/nacl-engine` using `serde` with strict ordering attributes to guarantee deterministic serialization footprints across platforms.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -342,7 +342,7 @@ For production pipeline verification, any data-loss mutation must be cryptograph
 SignatureVerification(Commit) >= K (where K >= 2)
 
 3. Core Engine APIs
-The nayow-engine crate must expose the following public interface:
+The nacl-engine crate must expose the following public interface:
 
 pub trait LineageOrchestrator {
     /// Loads and verifies the schema layout of the lineage JSON file
@@ -386,7 +386,7 @@ This ticket completely fulfills the cryptographic constraints and governance dat
 Implementation:
 GRAV-003: Cryptographic Lineage Ledger
 
-This ticket implements the core cryptographic structures, verification workflows, and file management traits for the Nayow append-only evolution ledger (`schema.lineage.json`).
+This ticket implements the core cryptographic structures, verification workflows, and file management traits for the Nacl append-only evolution ledger (`schema.lineage.json`).
 
 
 IMPORTANT: Deterministic SerializationStandard JSON serializers may interleave map keys unpredictably across systems. To guarantee that identical schemas yield identical SHA-256 hashes, we will enforce sorted BTreeMap structures instead of unordered HashMaps and call serde_json::to_string_pretty when serializing the ledger.
@@ -399,7 +399,7 @@ NOTENo high-priority open questions remain. We have mapped the cryptographic in
 
 Proposed Changes
 
-Nayow Engine Crate Dependencies
+Nacl Engine Crate Dependencies
 
 We will modify the sub-crate manifest to include standard serialization and hashing tools.
 
@@ -409,7 +409,7 @@ Add the workspace dependencies:
 * Add `sha2` and `hex`
 
 
-Nayow Engine Core & Ledger Implementation
+Nacl Engine Core & Ledger Implementation
 
 We will implement the detailed ledger structures, errors, automatic break-glass parsing, and chain validation protocols inside the engine.
 
@@ -458,7 +458,7 @@ Automated Tests
   ```
 
 ### Manual Verification
-* Run CLI integration checks to verify that `nayow-cli` compiles successfully with the updated `nayow-engine`.
+* Run CLI integration checks to verify that `nacl-cli` compiles successfully with the updated `nacl-engine`.
 
 
 
@@ -491,7 +491,7 @@ Dependencies
 GRAV-001 (Workspace Scaffold), GRAV-003 (Lineage Ledger)
 1. Objective & Problem Statement
 In headless Continuous Integration and Deployment (CI/CD) environments, automated AI coding agents (e.g., Cursor, Claude Engineer) or rogue commits can accidentally introduce schema mutations carrying extreme data destruction vectors (such as dropping core production tables or modifying historical columns).
-The objective of this ticket is to implement a strict, mathematical verification gate within the nayow-engine core runtime. The gate intercepts execution plans carrying the data-destructive @allow_data_loss tag, parsing and verifying an environmental signature bundle against the trusted public keys declared inside the ledger configuration (schema.lineage.json).
+The objective of this ticket is to implement a strict, mathematical verification gate within the nacl-engine core runtime. The gate intercepts execution plans carrying the data-destructive @allow_data_loss tag, parsing and verifying an environmental signature bundle against the trusted public keys declared inside the ledger configuration (schema.lineage.json).
 2. Mathematical & Cryptographic Specification
 2.1. Consensus Verification Equation
 Let $M$ be the canonical byte slice of the target state migration or commit payload. Let $\sigma_i$ represent the signature vector accompanying the payload block. The governance engine evaluates execution authorization using a strict threshold ruleset:
@@ -507,7 +507,7 @@ Torsion-Group Subgroup Blockade: The point-decoding phase must mathematically re
 Sybil & Replay Guard: The validation loop must deduplicate active keys to prevent an attacker from copying and pasting the exact same signature block $K$ times to artificially satisfy the quorum counter.
 Memory Safety Rules: Absolute compliance with the clippy::unwrap_used and clippy::indexing_slicing bans. Memory parsing anomalies must be converted into custom error enums and propagated cleanly up the stack.
 3. Core Engine Component Modification Layout
-[MODIFY] [crates/nayow-engine/src/error.rs]
+[MODIFY] [crates/nacl-engine/src/error.rs]
 Append the definitive governance error variants to support non-zero process exits during a pipeline blockade.
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
@@ -526,7 +526,7 @@ pub enum LedgerError {
     GovernanceQuorumViolation { expected: u32, actual: u32 },
     EmergencyBypassTriggered { ticket_id: String },
 }
-[MODIFY] [crates/nayow-engine/src/governance.rs]
+[MODIFY] [crates/nacl-engine/src/governance.rs]
 Implement the fully hardened cryptographic state validation loop:
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
@@ -534,9 +534,9 @@ use std::collections::HashSet;
 use crate::error::LedgerError;
 use crate::lineage::LineageLedger;
 
-pub struct NayowGovernanceGate;
+pub struct NaclGovernanceGate;
 
-impl NayowGovernanceGate {
+impl NaclGovernanceGate {
     /// Evaluates the input signature list against the trusted admin array.
     /// Rejects duplicates, malformed bytes, and weak curve torsion points natively.
     pub fn verify_signature_bundle(
@@ -661,7 +661,7 @@ Dependencies
 GRAV-001 (Workspace Scaffold), GRAV-003 (Lineage Ledger), GRAV-004 (Multi-sig Governance Gate)
 1. Objective & Problem Statement
 To resolve structural coupling, the break-glass lifecycle mechanics are isolated to a dedicated component. Leaving temporal calculations and unbounded configuration slice-scanning inside shared blocks violates safety boundaries.
-This ticket implements crates/nayow-engine/src/scheduler.rs. This module acts as the control loop managing the emergency operational space. When an un-quorumed destructive commit containing an emergency annotation bypasses the standard gate, this scheduler handles temporal decay calculations, injects 24-hour expiring state frames, and strictly stops downstream compilation passes if an un-reconciled window expires.
+This ticket implements crates/nacl-engine/src/scheduler.rs. This module acts as the control loop managing the emergency operational space. When an un-quorumed destructive commit containing an emergency annotation bypasses the standard gate, this scheduler handles temporal decay calculations, injects 24-hour expiring state frames, and strictly stops downstream compilation passes if an un-reconciled window expires.
 2. Technical & Cryptographic Specification
 2.1. Temporal Decay Step Function
 Let V(t) be the exact Unix epoch timestamp recorded when the break-glass bypass is registered. The cryptographic validity state V(t) of the underlying schema space is bounded by the step function:
@@ -673,7 +673,7 @@ Line-Bounded Scanning Safety: The parser must scan the raw configuration text st
 Zero Allocation: The search window must navigate string byte offsets via references rather than converting text regions into heap-allocated String structures.
 Algebraic Constraints: Time mathematics must use checked methods (checked_add) to completely eliminate integer overflow vulnerabilities.
 3. Core Engine Component Modification Layout
-[CREATE] [crates/nayow-engine/src/scheduler.rs]
+[CREATE] [crates/nacl-engine/src/scheduler.rs]
 Extract the standalone operational loop, line-bounded annotation extraction, and time-boundary checking capabilities into this clean module.
 
 use chrono::Utc;
@@ -714,7 +714,7 @@ impl BreakGlassScheduler {
     }
 }
 
-[MODIFY] [crates/nayow-engine/src/lib.rs]
+[MODIFY] [crates/nacl-engine/src/lib.rs]
 Expose the new module and integrate the pre-compilation hook inside your validation pipeline.
 Rust
 pub mod scheduler;
@@ -725,7 +725,7 @@ pub fn validate_engine_state(ledger: &lineage::LineageLedger) -> Result<(), erro
     Ok(())
 }
 
-[MODIFY] [crates/nayow-engine/src/error.rs]
+[MODIFY] [crates/nacl-engine/src/error.rs]
 Ensure the Master LedgerError enum houses the exact structural variants required for temporal containment.
 Rust
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -800,7 +800,7 @@ Dependencies
 Wave 1 Complete (GRAV-001 through GRAV-005)
 1. Objective & Problem Statement
 To meet our strategic performance requirement of processing complex database schema migrations with a compilation latency of $t_{\text{compile}} < 50\text{ms}$, the engine front-end must completely bypass heap allocations during parsing loops. Allocating owned String instances for every encountered identifier, keyword, or literal token causes unacceptable garbage pressure and heap fragmentation in highly multi-tenant GitOps environments.
-The objective of this ticket is to implement a robust, line-bounded, linear-stream Tokenizer inside nayow-engine. This module will process unvetted .infra DDL definitions as an immutable byte slice reference and emit a continuous sequence of tokens bound directly to the original source allocation lifecycle via explicit lifetimes ('a), achieving zero heap duplications.
+The objective of this ticket is to implement a robust, line-bounded, linear-stream Tokenizer inside nacl-engine. This module will process unvetted .infra DDL definitions as an immutable byte slice reference and emit a continuous sequence of tokens bound directly to the original source allocation lifecycle via explicit lifetimes ('a), achieving zero heap duplications.
 2. Mathematical & Formal Specification
 2.1. Linear Sub-Slice Projection
 Let S be the input source file string reference of length N bytes. The Tokenizer functions as a deterministic state machine transforming the continuous string domain into a sequence of tokens T:
@@ -815,7 +815,7 @@ Maximal Munch Rule Enforced: To avoid signature split-bleeding exploits in the G
 Separation of Architectural Tasks: Unrecognized macro annotations must not trigger a hard runtime engine crash inside the tokenizer. Instead, the module must emit an UnknownAnnotation token variant with its spatial spans intact, allowing the Wave 2 Parser (GRAV-007) to throw clean diagnostics.
 Memory Safety Controls: Absolute compliance with -D clippy::indexing_slicing and -D clippy::unwrap_used. All index transitions over the byte pool must use verified .get() calculations to eliminate out-of-bounds slicing panics.
 3. Core Engine Component Layout
-[CREATE] [crates/nayow-engine/src/compiler/tokenizer.rs]
+[CREATE] [crates/nacl-engine/src/compiler/tokenizer.rs]
 Implement the fully synchronized, compiling, and error-free zero-copy lexical scanner code.
 use crate::error::LedgerError;
 
@@ -1043,7 +1043,7 @@ mod tests {
         assert_eq!(t4.kind, TokenKind::RightParen);
     }
 }
-[MODIFY] [crates/nayow-engine/src/lib.rs]
+[MODIFY] [crates/nacl-engine/src/lib.rs]
 Expose the compiler layer module structure cleanly.
 pub mod compiler {
 pub mod tokenizer;
@@ -1090,11 +1090,11 @@ This completes the technical ticket specification layout for GRAV-006. It is str
 🎟️ TICKET: GRAV-007
 Title: Zero-Allocation LL(1) AST Arena Parser
 Epic: Core Compiler Engine
-Target Module: crates/nayow-engine/src/compiler/parser.rs
+Target Module: crates/nacl-engine/src/compiler/parser.rs
 Upstream Dependency: tokenizer.rs (Token<'a>, TokenKind)
 1. The Architectural Objective
 Construct an Abstract Syntax Tree (AST) from the lexical token stream.
-The Nayow System Invariants:
+The Nacl System Invariants:
 Injective Mapping (Theorem 8.8): The parser must strictly map valid declarative syntax (schema.infra) to a deterministic, acyclic in-memory graph.
 Data-Oriented Design (Zero Heap Pointers): The parser must strictly avoid recursive Box<Node> pointers to preserve L1 CPU cache locality. The AST must be constructed within a single, contiguous memory vector (AstArena), connected via 32-bit integer indices (NodeId).
 Zero-Panic UAC & Fuzzer Resilience: The parser must never panic. It must be immune to stack-overflows (depth guards), Out-of-Memory crashes (error accumulation caps), indexing panics (strict .get() usage), and memory-index wrapping (safe u32 casting).
@@ -1331,9 +1331,9 @@ The Syntax Crash: A junior developer makes a subtle typo in a 5,000-line declara
 The AI Agent Hallucination: Alex gives an autonomous AI agent (like Devin or Cursor) permission to draft a database schema for a new microservice. The AI hallucinates a massively nested, cyclical relationship structure. A traditional recursive parser tries to read it, blows the OS thread stack limit, and crashes the container.
 The Feedback Bottleneck: Because traditional parsers allocate memory on the heap for every node, parsing the monolithic database schema takes 3 to 5 seconds. Multiplied by 30 PRs and local CLI saves, this latency destroys developer flow state.
 🛠️ How GRAV-007 Solves It (The Product Value)
-GRAV-007 is the impenetrable front door to the Nayow Engine. It translates raw mathematical constraints into exceptional Developer Experience (DX).
+GRAV-007 is the impenetrable front door to the Nacl Engine. It translates raw mathematical constraints into exceptional Developer Experience (DX).
 The 32-Byte Cache Locality -> Instant DX: Because GRAV-007 operates entirely in the CPU's L1 cache without touching the heap allocator, it parses Alex's 5,000-line schema in under 2 milliseconds. Developers get instant, real-time red squiggles in their IDEs (via Language Server Protocol) the moment they type an invalid constraint.
-Fuzzer Resilience -> Safe AI Integration: Because of the MAX_PARSE_DEPTH and safe u32 arena indices, it is mathematically impossible for an AI agent to crash the Nayow compiler. If an AI hallucinates a 10-gigabyte garbage schema, GRAV-007 safely halts, accumulates 100 errors, and instantly returns a JSON payload telling the AI exactly what it did wrong so it can self-correct.
+Fuzzer Resilience -> Safe AI Integration: Because of the MAX_PARSE_DEPTH and safe u32 arena indices, it is mathematically impossible for an AI agent to crash the Nacl compiler. If an AI hallucinates a 10-gigabyte garbage schema, GRAV-007 safely halts, accumulates 100 errors, and instantly returns a JSON payload telling the AI exactly what it did wrong so it can self-correct.
 Zero-Copy Spans -> Pinpoint Troubleshooting:
 When a syntax error occurs, GRAV-007 doesn't just crash. It uses its zero-copy Span tracking to pinpoint the exact line and character column. Instead of a generic failure, Alex sees:
 Error: Expected Token::Identifier, found Token::Semicolon at line 402, col 15.
@@ -1350,7 +1350,7 @@ The Ultimate Value Proposition: GRAV-007 gives Alex absolute, mathematical confi
 🎟️ TICKET: GRAV-008 (V7 Event Horizon - The Terminus)
 Title: Heterogeneous Topological Graph-Diffing Engine
 Epic: Phase 2 - Execution Plane
-Target Module: crates/nayow-engine/src/compiler/graph.rs
+Target Module: crates/nacl-engine/src/compiler/graph.rs
 1. Phase I: The Absolute Zero-Copy Heterogeneous Model
 We introduce Views, fix the memory leaks, and add the ShadowSwapEnum mutation to bypass PostgreSQL's native type limitations.
 
@@ -1623,7 +1623,7 @@ Transactional Atomicity: The output must be strictly wrapped in BEGIN; and COMMI
 Linear Memory Allocation: Iterative string concatenation (+ or format!() in loops) is strictly forbidden to prevent heap memory fragmentation. We must pre-allocate a single string buffer.
 Zero-Panic: Absolutely no .unwrap(), .expect(), or uncontrolled array indexing.
 3. The Implementation
-Create this new file: crates/nayow-engine/src/compiler/plan.rs
+Create this new file: crates/nacl-engine/src/compiler/plan.rs
 Rust
 //! Deterministic Execution Plan Module.
 //!
@@ -1732,7 +1732,7 @@ COMMIT;
 }
 
 Next, ensure this module is exposed to the rest of the engine by updating your mod.rs file.
-crates/nayow-engine/src/compiler/mod.rs
+crates/nacl-engine/src/compiler/mod.rs
 Rust
 pub mod dialect;
 pub mod mutation;
@@ -1756,7 +1756,7 @@ Are you ready to initiate Phase 3 and open the specification for Ticket 011: The
 🎟️ TICKET: GRAV-011
 Title: Asynchronous Database Executor & Dependency-Inverted Connection Pool
 Epic: Phase 3 — Network & Physical Execution
-Target Modules: crates/nayow-sal/src/executor.rs & crates/nayow-cli/src/pool.rs
+Target Modules: crates/nacl-sal/src/executor.rs & crates/nacl-cli/src/pool.rs
 Field
 Value
 Ticket Type
@@ -1771,12 +1771,12 @@ Dependencies
 GRAV-008 (Graph Engine), GRAV-009 (Deterministic DDL Compiler)
 1. The Architectural Objectives
 To physically execute our compiled AST plans on a live database, we must build a connection pool mechanism that satisfies three absolute invariants:
-The IP Firewall Invariant (Dependency Inversion): The nayow-engine must never import network-level crates (tokio-postgres). It must only interact with abstract traits defined in nayow-sal (Storage Abstraction Layer).
+The IP Firewall Invariant (Dependency Inversion): The nacl-engine must never import network-level crates (tokio-postgres). It must only interact with abstract traits defined in nacl-sal (Storage Abstraction Layer).
 The Connection Exhaustion Guard: We must use deadpool-postgres at the CLI boundary to manage a strict upper limit on TCP sockets, preventing an AI agent from DDOS-ing the target cluster during highly concurrent sandbox testing.
 The Agentic Firewall (Lock Timeout): Every physical execution must automatically inject a SET LOCAL lock_timeout barrier. If an AI agent attempts to migrate a production table that is actively being queried, the executor must abort the transaction rather than queueing indefinitely and causing a production outage.
 2. Phase I: The Storage Abstraction Layer (SAL) Trait
-We define the contract in the abstract nayow-sal crate. This allows the core engine to compile and "execute" plans without knowing how the execution physically happens over the wire.
-[CREATE] crates/nayow-sal/src/executor.rs
+We define the contract in the abstract nacl-sal crate. This allows the core engine to compile and "execute" plans without knowing how the execution physically happens over the wire.
+[CREATE] crates/nacl-sal/src/executor.rs
 Rust
 use async_trait::async_trait;
 use thiserror::Error;
@@ -1800,13 +1800,13 @@ pub trait DdlExecutor: Send + Sync {
 }
 
 3. Phase II: The Physical Connection Pool (CLI / Binary Edge)
-The actual TCP networking logic belongs at the absolute edge of your DAG map: nayow-cli. Here, we implement the DdlExecutor trait using tokio-postgres and deadpool-postgres.
-[CREATE] crates/nayow-cli/src/pool.rs
+The actual TCP networking logic belongs at the absolute edge of your DAG map: nacl-cli. Here, we implement the DdlExecutor trait using tokio-postgres and deadpool-postgres.
+[CREATE] crates/nacl-cli/src/pool.rs
 Rust
 use async_trait::async_trait;
 use deadpool_postgres::{Pool, Config, Runtime, ManagerConfig, RecyclingMethod};
 use tokio_postgres::NoTls;
-use nayow_sal::executor::{DdlExecutor, ExecutorError};
+use nacl_sal::executor::{DdlExecutor, ExecutorError};
 
 pub struct PostgresExecutor {
     pool: Pool,
@@ -1858,17 +1858,17 @@ impl DdlExecutor for PostgresExecutor {
 }
 
 4. Phase III: Engine Integration
-Now, inside nayow-engine, your orchestrator simply accepts an Arc<dyn DdlExecutor>. The engine remains isolated, cache-optimized, and fully independent.
-[MODIFY] crates/nayow-engine/src/lib.rs
+Now, inside nacl-engine, your orchestrator simply accepts an Arc<dyn DdlExecutor>. The engine remains isolated, cache-optimized, and fully independent.
+[MODIFY] crates/nacl-engine/src/lib.rs
 Rust
-use nayow_sal::executor::DdlExecutor;
+use nacl_sal::executor::DdlExecutor;
 use std::sync::Arc;
 
-pub struct NayowExecutor {
+pub struct NaclExecutor {
     executor: Arc<dyn DdlExecutor>,
 }
 
-impl NayowExecutor {
+impl NaclExecutor {
     pub fn new(executor: Arc<dyn DdlExecutor>) -> Self {
         Self { executor }
     }
@@ -1878,7 +1878,7 @@ impl NayowExecutor {
         // Enforce the 2000ms (2-second) standard constraint mandated by the PRD
         self.executor.execute_mutation(compiled_sql, 2000)
             .await
-            .map_err(|e| format!("Nayow Governance Gateway triggered rollback: {:?}", e))?;
+            .map_err(|e| format!("Nacl Governance Gateway triggered rollback: {:?}", e))?;
         
         Ok(())
     }
@@ -1901,7 +1901,7 @@ Then the build passes with 0 warnings. There are zero .unwrap() or .expect() cal
 Scenario 4: Dependency Isolation Verified
 Given the DAG map rules stated in your codebase map.
 When cargo check --workspace is executed.
-Then the build confirms nayow-engine retains 0 direct network dependencies. All TCP payload routing is seamlessly isolated inside nayow-cli.
+Then the build confirms nacl-engine retains 0 direct network dependencies. All TCP payload routing is seamlessly isolated inside nacl-cli.
 
 
 
@@ -1914,7 +1914,7 @@ Then the build confirms nayow-engine retains 0 direct network dependencies. All 
 🎟️ TICKET: GRAV-012
 Title: The Terminal Interface & Execution CLI (Developer Experience)
 Epic: Phase 4 — Developer Experience (DX)
-Target Module: crates/nayow-cli/Cargo.toml & crates/nayow-cli/src/main.rs
+Target Module: crates/nacl-cli/Cargo.toml & crates/nacl-cli/src/main.rs
 Field
 Value
 Ticket Type
@@ -1929,18 +1929,18 @@ Dependencies
 GRAV-008 (Graph Engine), GRAV-011 (Database Executor)
 1. Dependency Injection (Cargo.toml)
 To build the "Steering Wheel", we must add the industry-standard terminal crates to the CLI edge layer. The core engine remains untouched.
-[MODIFY] crates/nayow-cli/Cargo.toml
+[MODIFY] crates/nacl-cli/Cargo.toml
 Ini, TOML
 [dependencies]
-nayow-engine = { path = "../nayow-engine" }
-nayow-sal = { path = "../nayow-sal" }
+nacl-engine = { path = "../nacl-engine" }
+nacl-sal = { path = "../nacl-sal" }
 tokio = { version = "1.0", features = ["macros", "rt-multi-thread"] }
 clap = { version = "4.0", features = ["derive", "env"] }
 colored = "2.0"
 
 2. The Command Router Implementation (main.rs)
-This is the complete, polished entry point for the Nayow binary. It parses the intent, handles the UX, and delegates the heavy math to the Brain and the Hands.
-[REPLACE] crates/nayow-cli/src/main.rs
+This is the complete, polished entry point for the Nacl binary. It parses the intent, handles the UX, and delegates the heavy math to the Brain and the Hands.
+[REPLACE] crates/nacl-cli/src/main.rs
 Rust
 use clap::{Parser, Subcommand};
 use colored::*;
@@ -1948,12 +1948,12 @@ use std::process::exit;
 use std::sync::Arc;
 
 // Assuming these are exported from your workspace modules
-// use nayow_engine::NayowExecutor; 
-// use nayow_cli::pool::PostgresExecutor;
+// use nacl_engine::NaclExecutor; 
+// use nacl_cli::pool::PostgresExecutor;
 
-/// Nayow: Deterministic Database Orchestration & Agentic Firewall
+/// Nacl: Deterministic Database Orchestration & Agentic Firewall
 #[derive(Parser)]
-#[command(name = "nayow", version = "1.0.0", about = "Enterprise-Grade Schema Compiler and Execution Engine", long_about = None)]
+#[command(name = "nacl", version = "1.0.0", about = "Enterprise-Grade Schema Compiler and Execution Engine", long_about = None)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -1961,7 +1961,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Initializes a new Nayow workspace (schema.infra & schema.lineage.json)
+    /// Initializes a new Nacl workspace (schema.infra & schema.lineage.json)
     Init,
     
     /// Compiles schema.infra and displays a safe, color-coded execution plan
@@ -1983,7 +1983,7 @@ async fn main() {
     // 2. Route the execution path
     match &cli.command {
         Commands::Init => {
-            println!("{}", "=> Initializing Nayow workspace...".cyan().bold());
+            println!("{}", "=> Initializing Nacl workspace...".cyan().bold());
             
             // Ticket 002 Idempotency Logic
             if std::path::Path::new("schema.infra").exists() {
@@ -1992,7 +1992,7 @@ async fn main() {
             }
             
             // Mock file creation
-            std::fs::write("schema.infra", "/* Nayow Declarative Schema */\n").unwrap();
+            std::fs::write("schema.infra", "/* Nacl Declarative Schema */\n").unwrap();
             std::fs::write("schema.lineage.json", "{ \"ledger\": [] }\n").unwrap();
             
             println!("{}", "[✓] Successfully generated schema.infra and schema.lineage.json".green());
@@ -2004,7 +2004,7 @@ async fn main() {
             // Ticket 008/009 AST Compilation & DAG Diffing goes here.
             // For the UX layer, we format the output of the Engine.
             
-            println!("\nNayow will perform the following actions:\n");
+            println!("\nNacl will perform the following actions:\n");
             println!("  {} Table 'users'", "+ CREATE".green().bold());
             println!("  {} Column 'auth_token' to 'users'", "+ ADD".green().bold());
             println!("  {} View 'active_sessions' (Shadow Swap)", "~ MODIFY".yellow().bold());
@@ -2015,7 +2015,7 @@ async fn main() {
                 "0".red().bold()
             );
             
-            println!("\n{}", "To safely execute this plan, run `nayow apply`".dimmed());
+            println!("\n{}", "To safely execute this plan, run `nacl apply`".dimmed());
         }
         
         Commands::Apply { dsn } => {
@@ -2027,7 +2027,7 @@ async fn main() {
                 exit(1);
             });
             
-            let engine = NayowEngine::new(Arc::new(executor));
+            let engine = NaclEngine::new(Arc::new(executor));
             
             let schema_content = std::fs::read_to_string("schema.infra").unwrap_or_default();
             

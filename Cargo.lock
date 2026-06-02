@@ -1075,7 +1075,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nayow-cli"
+name = "nacl-cli"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -1084,8 +1084,8 @@ dependencies = [
  "deadpool-postgres",
  "dotenvy",
  "hex",
- "nayow-engine",
- "nayow-sal",
+ "nacl-engine",
+ "nacl-sal",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1096,13 +1096,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "nayow-engine"
+name = "nacl-engine"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "ed25519-dalek",
  "hex",
- "nayow-sal",
+ "nacl-sal",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
@@ -1111,15 +1111,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "nayow-proto"
+name = "nacl-proto"
 version = "0.1.0"
 
 [[package]]
-name = "nayow-sal"
+name = "nacl-sal"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "nayow-proto",
+ "nacl-proto",
  "serde",
  "sqlx",
  "thiserror 2.0.18",
