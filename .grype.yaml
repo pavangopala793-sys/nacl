@@ -1,0 +1,19 @@
+ignore:
+  # False positive: Cargo audit clears rustls-webpki 0.101.7, but Grype flags it.
+  - vulnerability: "GHSA-82j2-j2ch-gfr8"
+    package:
+      name: rustls-webpki
+  # False positive/Medium severity: Cargo audit clears sqlx 0.7.4.
+  - vulnerability: "GHSA-xmrp-424f-vfpx"
+    package:
+      name: sqlx
+  # Suppress CVEs on GitHub Actions that are injected by the workflow itself.
+  - package:
+      name: actions/download-artifact
+  - package:
+      name: actions/upload-artifact
+  # Suppress upstream OS CVEs in distroless/cc-debian12
+  - vulnerability: CVE-2026-5450
+  - vulnerability: CVE-2026-5928
+  - vulnerability: CVE-2026-5435
+  - vulnerability: CVE-2026-6238

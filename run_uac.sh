@@ -65,4 +65,66 @@ else
 fi
 cd ../..
 
+mkdir -p target/bin
+export PATH="$PWD/target/bin:$PATH"
+
+if [ -d "./target/sec-venv" ]; then
+  export PATH="$PWD/target/sec-venv/bin:$PATH"
+fi
+
+if command -v gitleaks &> /dev/null; then
+  echo "=> Running Gitleaks..."
+  gitleaks detect --source . --report-format sarif --report-path gitleaks.sarif --exit-code 1 || { echo "Gitleaks found secrets!"; exit 1; }
+else
+  echo "=> WARNING: Gitleaks not found. Skipping local secret scan."
+fi
+
+if command -v syft &> /dev/null; then
+  echo "=> Generating SBOM with Syft..."
+  syft dir:. \
+    --exclude "./target/**" \
+    --output cyclonedx-json=sbom.cyclonedx.json --quiet || true
+else
+  echo "=> WARNING: Syft not found. Skipping local SBOM generation."
+fi
+
+if command -v grype &> /dev/null && [ -f "sbom.cyclonedx.json" ]; then
+  echo "=> Scanning SBOM with Grype..."
+  grype sbom:sbom.cyclonedx.json --fail-on high --output sarif --file grype-fs.sarif || { echo "Grype FS scan failed!"; exit 1; }
+else
+  echo "=> WARNING: Grype or SBOM not found. Skipping local filesystem CVE scan."
+fi
+
+if command -v semgrep &> /dev/null; then
+  echo "=> Running Semgrep CE..."
+  semgrep scan --config auto --sarif --output semgrep.sarif --error --severity ERROR --severity WARNING . || { echo "Semgrep found issues!"; exit 1; }
+else
+  echo "=> WARNING: Semgrep not found. Skipping local static analysis."
+fi
+
+if command -v checkov &> /dev/null; then
+  echo "=> Running Checkov..."
+  if find . \( -name "*.tf" -o -name "*.yaml" -o -name "*.yml" -o -name "Dockerfile*" -o -name "*.json" \) -not -path "./.git/*" | grep -q .; then
+    checkov --directory . --skip-path target --framework all --output sarif --output-file checkov.sarif --soft-fail-on MEDIUM --hard-fail-on HIGH,CRITICAL --quiet || { echo "Checkov found issues!"; exit 1; }
+  else
+    echo "=> No IaC files found, skipping Checkov."
+  fi
+else
+  echo "=> WARNING: Checkov not found. Skipping local IaC posture scan."
+fi
+
+echo "=> Security Pipeline - Docker Build & Image Scan"
+if ! docker info > /dev/null 2>&1; then
+  echo "=> WARNING: Docker daemon not accessible without sudo. Skipping local container build and scan."
+  echo "=> NOTE: These scans will still execute correctly on GitHub Actions."
+else
+  docker build --tag gravitan:latest --file Dockerfile .
+  if command -v syft &> /dev/null && command -v grype &> /dev/null; then
+    syft gravitan:latest --output cyclonedx-json=sbom-image.cyclonedx.json --quiet
+    grype sbom:sbom-image.cyclonedx.json --fail-on high || { echo "Grype Image scan failed!"; exit 1; }
+  else
+    echo "=> WARNING: Syft/Grype missing. Skipping container image CVE scan."
+  fi
+fi
+
 echo "=== UAC PIPELINE COMPLETED ==="

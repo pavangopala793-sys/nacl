@@ -1,0 +1,48 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nacl-cli-job
+  namespace: prod
+  annotations:
+    checkov.io/skip1: CKV2_K8S_6=No NetworkPolicy needed for CLI pod
+  labels:
+    app: nacl-cli
+spec:
+  template:
+    metadata:
+      labels:
+        app: nacl-cli
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: nacl-cli
+        image: nacl-cli@sha256:7b3c1d9b3a0a38222a0a256976a14207914bdc416e7dd7a393080e72bdca5e28
+        imagePullPolicy: Always
+        args: ["--help"]
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "250m"
+          limits:
+            memory: "128Mi"
+            cpu: "500m"
+        volumeMounts:
+          - name: tmp-volume
+            mountPath: /tmp
+
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
+      volumes:
+        - name: tmp-volume
+          emptyDir: {}
+      restartPolicy: Never

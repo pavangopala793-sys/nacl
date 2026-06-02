@@ -1,0 +1,378 @@
+name: Security Pipeline
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["main"]
+  schedule:
+    - cron: "0 0 * * *"   # full scan nightly at midnight UTC
+
+permissions:
+  contents: read
+  security-events: write   # upload SARIF to GitHub Security tab
+  actions: read            # required by upload-sarif to fetch workflow run metadata
+
+# ─────────────────────────────────────────────────────────────────
+# PINNED VERSIONS — verified from GitHub releases on June 2, 2026
+#
+# Update schedule (add to your calendar):
+#   Grype   → check monthly  (releases every 1-2 weeks)
+#   Checkov → check monthly  (releases multiple times/week)
+#   Semgrep → check monthly  (releases weekly)
+#   Gitleaks → check quarterly (security patches only, feature-complete)
+#   Syft    → check monthly  (releases every 1-2 weeks)
+# ─────────────────────────────────────────────────────────────────
+env:
+  GRYPE_VERSION:    "v0.112.0"           # 2026-05-01 · anchore/grype
+  SYFT_VERSION:     "v1.44.0"            # 2026-05-01 · anchore/syft
+  CHECKOV_VERSION:  "3.2.530"            # 2026-05-28 · bridgecrewio/checkov
+  GITLEAKS_VERSION: "v8.30.1"            # 2026-03-21 · gitleaks/gitleaks
+
+jobs:
+
+  # ───────────────────────────────────────────────────────────────
+  # JOB 1 — Gitleaks: Git history secret scan
+  #
+  # Scans your ENTIRE git commit history for leaked secrets —
+  # API keys, tokens, passwords, private keys. Catches things
+  # that were committed and then deleted (still in git history).
+  #
+  # NOTE: We install the binary directly. gitleaks-action@v2 is
+  # broken as of today (June 2, 2026) — GitHub dropped Node 20
+  # support and v2 has not been updated. Binary install is safer
+  # and avoids GitHub Action tag hijacking risk entirely.
+  # ───────────────────────────────────────────────────────────────
+  gitleaks:
+    name: "Gitleaks · Git history secrets"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          fetch-depth: 0   # CRITICAL: fetch full history, not just latest commit
+
+      - name: Install Gitleaks (pinned version)
+        run: |
+          curl -sSfL \
+            "https://github.com/gitleaks/gitleaks/releases/download/${{ env.GITLEAKS_VERSION }}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+          gitleaks version
+        env:
+          GITLEAKS_VERSION: ${{ env.GITLEAKS_VERSION }}
+
+      - name: Scan full git history for secrets
+        run: |
+          gitleaks detect \
+            --source . \
+            --report-format sarif \
+            --report-path gitleaks.sarif \
+            --exit-code 1
+        # exit-code 1 → fails build when secrets are found
+
+      - name: Upload SARIF as build artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gitleaks-sarif
+          path: gitleaks.sarif
+
+  # ───────────────────────────────────────────────────────────────
+  # JOB 2 — Grype + Syft: Filesystem scan + SBOM generation
+  #
+  # Syft catalogues every package in your repo and generates a
+  # CycloneDX SBOM (software bill of materials) — an inventory
+  # of everything your software is made of.
+  #
+  # Grype then scans the SBOM for CVEs. This is faster and more
+  # accurate than scanning the directory directly, and the SBOM
+  # artifact can be uploaded and reused without rescanning.
+  # ───────────────────────────────────────────────────────────────
+  grype-fs:
+    name: "Grype + Syft · Filesystem, deps & SBOM"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Install Syft (SBOM generator)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
+            | sudo sh -s -- -b /usr/local/bin ${{ env.SYFT_VERSION }}
+          syft version
+
+      - name: Install Grype (CVE scanner)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
+            | sudo sh -s -- -b /usr/local/bin ${{ env.GRYPE_VERSION }}
+          grype version
+
+      - name: Generate SBOM with Syft
+        run: |
+          syft dir:. \
+            --output cyclonedx-json=sbom.cyclonedx.json \
+            --output spdx-json=sbom.spdx.json
+        # CycloneDX → for Grype scanning
+        # SPDX      → for enterprise/compliance sharing
+
+      - name: Scan SBOM for CVEs with Grype
+        run: |
+          grype sbom:sbom.cyclonedx.json \
+            --fail-on high \
+            --output sarif \
+            --file grype-fs.sarif
+
+      - name: Upload SARIF as build artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: grype-fs-sarif
+          path: grype-fs.sarif
+
+      - name: Upload SBOM as build artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sbom-${{ github.sha }}
+          path: |
+            sbom.cyclonedx.json
+            sbom.spdx.json
+          retention-days: 90
+
+  # ───────────────────────────────────────────────────────────────
+  # JOB 3 — Grype + Syft: Container image scan + image SBOM
+  # Skips cleanly when no Dockerfile is present
+  # ───────────────────────────────────────────────────────────────
+  grype-image:
+    name: "Grype + Syft · Container image"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Check for Dockerfile
+        id: check
+        run: |
+          [ -f Dockerfile ] \
+            && echo "exists=true"  >> "$GITHUB_OUTPUT" \
+            || echo "exists=false" >> "$GITHUB_OUTPUT"
+
+      - name: Build Docker image
+        if: steps.check.outputs.exists == 'true'
+        run: docker build -t local/app:${{ github.sha }} .
+
+      - name: Install Syft
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
+            | sudo sh -s -- -b /usr/local/bin ${{ env.SYFT_VERSION }}
+
+      - name: Install Grype
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
+            | sudo sh -s -- -b /usr/local/bin ${{ env.GRYPE_VERSION }}
+
+      - name: Generate image SBOM with Syft
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          syft local/app:${{ github.sha }} \
+            --output cyclonedx-json=sbom-image.cyclonedx.json
+
+      - name: Scan image SBOM for CVEs with Grype
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          grype sbom:sbom-image.cyclonedx.json \
+            --fail-on high \
+            --output sarif \
+            --file grype-image.sarif
+
+      - name: Upload SARIF as build artifact
+        uses: actions/upload-artifact@v4
+        if: steps.check.outputs.exists == 'true' && always()
+        with:
+          name: grype-image-sarif
+          path: grype-image.sarif
+
+      - name: Upload image SBOM as build artifact
+        uses: actions/upload-artifact@v4
+        if: steps.check.outputs.exists == 'true' && always()
+        with:
+          name: sbom-image-${{ github.sha }}
+          path: sbom-image.cyclonedx.json
+          retention-days: 90
+
+  # ───────────────────────────────────────────────────────────────
+  # JOB 4 — Semgrep CE: Static code analysis (SAST)
+  # Runs as a pinned Docker image — no GitHub Action tag involved
+  # ───────────────────────────────────────────────────────────────
+  semgrep:
+    name: "Semgrep CE · Static analysis"
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:1.111.0
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Run Semgrep CE scan
+        run: |
+          semgrep scan \
+            --config auto \
+            --sarif \
+            --output semgrep.sarif \
+            --error \
+            --severity ERROR \
+            --severity WARNING \
+            .
+
+      - name: Upload SARIF as build artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: semgrep-sarif
+          path: semgrep.sarif
+
+  # ───────────────────────────────────────────────────────────────
+  # JOB 5 — Checkov: IaC + K8s misconfiguration scanning
+  # Skips cleanly if no IaC files are detected
+  # ───────────────────────────────────────────────────────────────
+  checkov:
+    name: "Checkov · IaC & K8s posture"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Detect IaC or config files
+        id: check-iac
+        run: |
+          if find . \( \
+               -name "*.tf" \
+               -o -name "*.yaml" -o -name "*.yml" \
+               -o -name "Dockerfile*" \
+               -o -name "*.json" \
+             \) -not -path "./.git/*" | grep -q .; then
+            echo "exists=true"  >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Checkov (pinned version)
+        if: steps.check-iac.outputs.exists == 'true'
+        run: |
+          pipx install checkov==${{ env.CHECKOV_VERSION }}
+          checkov --version
+
+      - name: Run Checkov scan
+        if: steps.check-iac.outputs.exists == 'true'
+        run: |
+          checkov \
+            --directory . \
+            --framework all \
+            --output sarif \
+            --output-file checkov.sarif \
+            --soft-fail-on MEDIUM \
+            --hard-fail-on HIGH,CRITICAL
+
+      - name: Upload SARIF as build artifact
+        uses: actions/upload-artifact@v4
+        if: steps.check-iac.outputs.exists == 'true' && always()
+        with:
+          name: checkov-sarif
+          path: checkov.sarif
+
+  # ───────────────────────────────────────────────────────────────
+  # SECURITY GATE — all 5 jobs must pass before merge is allowed
+  # skipped = no relevant files = OK
+  # failure or cancelled = merge blocked
+  # ───────────────────────────────────────────────────────────────
+  security-gate:
+    name: "Security gate"
+    needs: [gitleaks, grype-fs, grype-image, semgrep, checkov]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Download all SARIF artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-sarif'
+          path: sarif-results
+          merge-multiple: true
+        continue-on-error: true
+
+      - name: Upload SARIF to GitHub Security Tab
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: sarif-results
+          category: aggregated-security-scans
+        continue-on-error: true
+
+      - name: Generate Markdown Summary
+        run: |
+          python3 -c '
+          import json, os, glob
+          print("# 🛡️ Security Scan Summary\n")
+          files = sorted(glob.glob("sarif-results/*.sarif"))
+          if not files:
+              print("No SARIF results found to summarize.\n")
+              exit(0)
+          
+          for f in files:
+              try:
+                  with open(f) as file:
+                      data = json.load(file)
+                      name = os.path.basename(f).replace(".sarif", "").upper()
+                      print(f"### 📄 {name}")
+                      runs = data.get("runs", [])
+                      for run in runs:
+                          results = run.get("results", [])
+                          if not results:
+                              print("✅ Clean: No vulnerabilities found.\n")
+                              continue
+                          print("| Rule ID | Severity | Message |")
+                          print("|---|---|---|")
+                          for r in results:
+                              rule = r.get("ruleId", "N/A")
+                              level = r.get("level", "warning")
+                              msg = r.get("message", {}).get("text", "N/A").replace("\n", " ").replace("|", "&#124;").strip()
+                              print(f"| `{rule}` | {level} | {msg} |")
+                      print("\n")
+              except Exception as e:
+                  print(f"Error parsing {f}: {e}")
+          ' >> $GITHUB_STEP_SUMMARY
+
+      - name: Evaluate all scan results
+        run: |
+          GL="${{ needs.gitleaks.result }}"
+          GFS="${{ needs.grype-fs.result }}"
+          GIM="${{ needs.grype-image.result }}"
+          SEM="${{ needs.semgrep.result }}"
+          CHK="${{ needs.checkov.result }}"
+
+          echo "┌─────────────────────────────────────┐"
+          echo "│        Security scan results         │"
+          echo "├─────────────────────────────────────┤"
+          printf "│ %-12s : %s\n" "gitleaks"    "$GL"
+          printf "│ %-12s : %s\n" "grype-fs"    "$GFS"
+          printf "│ %-12s : %s\n" "grype-image" "$GIM"
+          printf "│ %-12s : %s\n" "semgrep"     "$SEM"
+          printf "│ %-12s : %s\n" "checkov"     "$CHK"
+          echo "└─────────────────────────────────────┘"
+
+          FAILED=0
+          for result in "$GL" "$GFS" "$GIM" "$SEM" "$CHK"; do
+            if [[ "$result" == "failure" || "$result" == "cancelled" ]]; then
+              FAILED=1
+            fi
+          done
+
+          if [[ "$FAILED" == "1" ]]; then
+            echo ""
+            echo "::error::One or more security scans failed — merge is blocked."
+            echo "::error::Open the GitHub Security tab for detailed findings."
+            exit 1
+          fi
+
+          echo ""
+          echo "All security checks passed ✓"

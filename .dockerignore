@@ -1,0 +1,10 @@
+target/
+.git/
+.github/
+.vscode/
+.idea/
+*.sarif
+*sbom*.json
+.gitnexus/
+run_logs.txt
+.ai-review/
