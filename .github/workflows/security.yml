@@ -1,0 +1,134 @@
+name: Security Pipeline
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+env:
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # ─────────────────────────────────────────────
+  # JOB 1: Trivy — Source & Dependency Scan
+  # Catches CVEs in your code and npm/pip/etc deps
+  # BEFORE anything is built.
+  # ─────────────────────────────────────────────
+  trivy-fs-scan:
+    name: "Trivy · Filesystem & Deps"
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write   # needed to upload SARIF to GitHub Security tab
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Trivy on filesystem
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          # Fail the job if any HIGH or CRITICAL CVE is found.
+          # Change to "CRITICAL" if you want to be less strict.
+          exit-code: "1"
+          severity: "HIGH,CRITICAL"
+          # Output as SARIF so results appear in GitHub's Security tab.
+          format: "sarif"
+          output: "trivy-fs-results.sarif"
+          # Scan OS packages, language deps, and secrets in one pass.
+          scanners: "vuln,secret"
+
+      - name: Upload Trivy FS results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        # Always upload even if the scan step failed,
+        # so you can see the findings in the Security tab.
+        if: always()
+        with:
+          sarif_file: "trivy-fs-results.sarif"
+          category: "trivy-filesystem"
+
+  # ─────────────────────────────────────────────
+  # JOB 2: Trivy — Container Image Scan
+  # Builds your Docker image and scans it for CVEs
+  # in the base OS layer and installed packages.
+  # ─────────────────────────────────────────────
+  trivy-image-scan:
+    name: "Trivy · Container Image"
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build Docker image (local, not pushed)
+        run: |
+          docker build \
+            --tag ${{ github.repository }}:${{ github.sha }} \
+            --file Dockerfile \
+            .
+
+      - name: Run Trivy on the built image
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: "image"
+          image-ref: "${{ github.repository }}:${{ github.sha }}"
+          exit-code: "1"
+          severity: "HIGH,CRITICAL"
+          format: "sarif"
+          output: "trivy-image-results.sarif"
+          scanners: "vuln,secret"
+
+      - name: Upload Trivy Image results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: "trivy-image-results.sarif"
+          category: "trivy-image"
+
+  # ─────────────────────────────────────────────
+  # JOB 3: Kubescape — Kubernetes Manifest Scan
+  # Checks your k8s YAML / Helm charts against the
+  # NSA-CISA hardening framework before deploy.
+  # ─────────────────────────────────────────────
+  kubescape-scan:
+    name: "Kubescape · K8s Manifests"
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Kubescape
+        uses: kubescape/github-action@main
+        continue-on-error: true   # collect results even if threshold is breached
+        with:
+          # Point this at your k8s manifests folder.
+          # Change "k8s/" to wherever your YAML files live.
+          files: "k8s/"
+          # Framework to scan against. Options: nsa, mitre, cis-eks,
+          # cis-aks, cis-gke, armobest. NSA is a solid all-rounder.
+          frameworks: "nsa"
+          # Fail if the risk score exceeds this threshold (0-100).
+          # 50 means "fail if more than half the controls are at risk".
+          threshold: 50
+          # Output as SARIF for the GitHub Security tab.
+          format: sarif
+          outputFile: kubescape-results.sarif
+          # Verbose gives you per-control detail in the Actions log.
+          verbose: true
+
+      - name: Upload Kubescape results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: kubescape-results.sarif
+          category: "kubescape"

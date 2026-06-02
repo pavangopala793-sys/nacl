@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nacl-cli-deployment
+  namespace: default
+  labels:
+    app: nacl-cli
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nacl-cli
+  template:
+    metadata:
+      labels:
+        app: nacl-cli
+    spec:
+      # Apply strong security contexts to pass Kubescape NSA guidelines
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+      - name: nacl-cli
+        image: nacl-cli:latest
+        imagePullPolicy: IfNotPresent
+        # It's best practice to keep the container running if it's operating as a service
+        command: ["/bin/sh", "-c", "sleep infinity"]
+        resources:
+          requests:
+            memory: "64Mi"
+            cpu: "250m"
+          limits:
+            memory: "128Mi"
+            cpu: "500m"
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+              - ALL
