@@ -63,7 +63,7 @@ enum Commands {
         /// Target database connection string (Defaults to DATABASE_URL env var)
         #[arg(short, long, env = "DATABASE_URL")]
         dsn: String,
-        
+
         /// Disables TTY prompts and strictly enforces GitOps Multi-Sig rules (For CI/CD)
         #[arg(long)]
         headless: bool,
@@ -89,7 +89,7 @@ async fn main() {
         Commands::Bootstrap { dsn, schema } => commands::run_bootstrap_cmd(dsn, schema).await,
 
         Commands::Plan => run_plan().await,
-        
+
         // Pass the headless flag into the execution router
         Commands::Apply { dsn, headless } => run_apply(dsn, headless).await,
     };
@@ -135,13 +135,13 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     // 0. The Enterprise GitOps Gate (Ticket 13)
     if headless {
         println!("{}", "=> [CI/CD MODE] Enforcing Enterprise GitOps Governance...".yellow());
-        
+
         let ledger_content = fs::read_to_string("schema.lineage.json")
             .map_err(|e| format!("Agentic Firewall Triggered - Ledger Missing: {e}"))?;
-            
+
         let ledger: nacl_engine::LineageLedger = serde_json::from_str(&ledger_content)
             .map_err(|e| format!("Agentic Firewall Triggered - Corrupt Ledger: {e}"))?;
-            
+
         // Assuming validate_engine_state is your unified validation function.
         // Update this method name to match whatever you named it in Phase 1 (e.g., verify_signature_bundle).
         if let Err(e) = nacl_engine::validate_engine_state(&ledger) {

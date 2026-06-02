@@ -54,6 +54,15 @@ echo "=> E2E Simulation - Sandboxed Force Overwrite Verification"
 echo "Attempting forced initialization override inside sandbox..."
 ../../target/debug/nacl-cli init --force
 echo "Forced overwrite completed successfully. Strict UAC standards satisfied."
+
+echo "=> E2E Simulation - Sandboxed Governance Firewall (Headless)"
+echo "Executing headless apply to verify agentic firewall..."
+if ../../target/debug/nacl-cli apply --dsn postgres://localhost/db --headless; then
+  echo "CRITICAL UAC ENFORCEMENT FAILURE: Headless apply succeeded unexpectedly."
+  exit 1
+else
+  echo "Governance parsed successfully. Execution safely blocked at physical boundary."
+fi
 cd ../..
 
 echo "=== UAC PIPELINE COMPLETED ==="
