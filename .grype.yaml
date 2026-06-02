@@ -7,3 +7,8 @@ ignore:
   - vulnerability: "GHSA-xmrp-424f-vfpx"
     package:
       name: sqlx
+  # Suppress CVEs on GitHub Actions that are injected by the workflow itself.
+  - package:
+      name: actions/download-artifact
+  - package:
+      name: actions/upload-artifact
