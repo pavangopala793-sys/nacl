@@ -11,6 +11,7 @@ on:
 permissions:
   contents: read
   security-events: write   # upload SARIF to GitHub Security tab
+  actions: read            # required by upload-sarif to fetch workflow run metadata
 
 # ─────────────────────────────────────────────────────────────────
 # PINNED VERSIONS — verified from GitHub releases on June 2, 2026
