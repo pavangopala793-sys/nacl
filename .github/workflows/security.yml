@@ -70,12 +70,12 @@ jobs:
             --exit-code 1
         # exit-code 1 → fails build when secrets are found
 
-      - name: Upload Gitleaks results to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@v3
+      - name: Upload SARIF as build artifact
+        uses: actions/upload-artifact@v4
         if: always()
         with:
-          sarif_file: gitleaks.sarif
-          category: gitleaks
+          name: gitleaks-sarif
+          path: gitleaks.sarif
 
   # ───────────────────────────────────────────────────────────────
   # JOB 2 — Grype + Syft: Filesystem scan + SBOM generation
@@ -122,12 +122,12 @@ jobs:
             --output sarif \
             --file grype-fs.sarif
 
-      - name: Upload SARIF to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@v3
+      - name: Upload SARIF as build artifact
+        uses: actions/upload-artifact@v4
         if: always()
         with:
-          sarif_file: grype-fs.sarif
-          category: grype-fs
+          name: grype-fs-sarif
+          path: grype-fs.sarif
 
       - name: Upload SBOM as build artifact
         uses: actions/upload-artifact@v4
@@ -186,12 +186,12 @@ jobs:
             --output sarif \
             --file grype-image.sarif
 
-      - name: Upload SARIF to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@v3
+      - name: Upload SARIF as build artifact
+        uses: actions/upload-artifact@v4
         if: steps.check.outputs.exists == 'true' && always()
         with:
-          sarif_file: grype-image.sarif
-          category: grype-image
+          name: grype-image-sarif
+          path: grype-image.sarif
 
       - name: Upload image SBOM as build artifact
         uses: actions/upload-artifact@v4
@@ -225,12 +225,12 @@ jobs:
             --severity WARNING \
             .
 
-      - name: Upload SARIF to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@v3
+      - name: Upload SARIF as build artifact
+        uses: actions/upload-artifact@v4
         if: always()
         with:
-          sarif_file: semgrep.sarif
-          category: semgrep
+          name: semgrep-sarif
+          path: semgrep.sarif
 
   # ───────────────────────────────────────────────────────────────
   # JOB 5 — Checkov: IaC + K8s misconfiguration scanning
@@ -274,12 +274,12 @@ jobs:
             --soft-fail-on MEDIUM \
             --hard-fail-on HIGH,CRITICAL
 
-      - name: Upload SARIF to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@v3
+      - name: Upload SARIF as build artifact
+        uses: actions/upload-artifact@v4
         if: steps.check-iac.outputs.exists == 'true' && always()
         with:
-          sarif_file: checkov.sarif
-          category: checkov
+          name: checkov-sarif
+          path: checkov.sarif
 
   # ───────────────────────────────────────────────────────────────
   # SECURITY GATE — all 5 jobs must pass before merge is allowed
