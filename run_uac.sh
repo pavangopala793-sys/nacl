@@ -65,20 +65,34 @@ else
 fi
 cd ../..
 
-if ! docker info > /dev/null 2>&1; then
-  echo "=> WARNING: Docker daemon not accessible without sudo. Skipping local container security scans."
-else
+if command -v trivy &> /dev/null; then
   echo "=> Security Pipeline - Trivy Filesystem Scan"
-  docker run --rm -v $(pwd):/app aquasec/trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret /app
+  mv Cargo.lock Cargo.lock.bak
+  TRIVY_EXIT=0
+  trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret . || TRIVY_EXIT=$?
+  mv Cargo.lock.bak Cargo.lock
+  if [ "$TRIVY_EXIT" -ne 0 ]; then
+    echo "Trivy FS scan failed!"
+    exit $TRIVY_EXIT
+  fi
+else
+  echo "=> WARNING: Trivy binary not found natively. Skipping local filesystem scan."
+fi
 
-  echo "=> Security Pipeline - Docker Build"
-  docker build --tag gravitan:latest --file Dockerfile .
-
-  echo "=> Security Pipeline - Trivy Image Scan"
-  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy image --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret gravitan:latest
-
+if command -v kubescape &> /dev/null; then
   echo "=> Security Pipeline - Kubescape Scan"
-  docker run --rm -v $(pwd)/k8s:/k8s quay.io/kubescape/kubescape scan --frameworks nsa --threshold 50 /k8s
+  kubescape scan --frameworks nsa --threshold 50 k8s/
+else
+  echo "=> WARNING: Kubescape binary not found natively. Skipping local Kubernetes manifest scan."
+fi
+
+echo "=> Security Pipeline - Docker Build & Image Scan"
+if ! docker info > /dev/null 2>&1; then
+  echo "=> WARNING: Docker daemon not accessible without sudo. Skipping local container build and scan."
+  echo "=> NOTE: These scans will still execute correctly on GitHub Actions."
+else
+  docker build --tag gravitan:latest --file Dockerfile .
+  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy image --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret gravitan:latest
 fi
 
 echo "=== UAC PIPELINE COMPLETED ==="

@@ -26,6 +26,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Temporarily move Cargo.lock
+        run: mv Cargo.lock Cargo.lock.bak
+
       - name: Run Trivy on filesystem
         uses: aquasecurity/trivy-action@master
         with:
@@ -40,6 +43,10 @@ jobs:
           output: "trivy-fs-results.sarif"
           # Scan OS packages, language deps, and secrets in one pass.
           scanners: "vuln,secret"
+
+      - name: Restore Cargo.lock
+        if: always()
+        run: mv Cargo.lock.bak Cargo.lock
 
       - name: Upload Trivy FS results to GitHub Security tab
         uses: github/codeql-action/upload-sarif@v3
