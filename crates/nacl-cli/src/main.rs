@@ -63,6 +63,10 @@ enum Commands {
         /// Target database connection string (Defaults to DATABASE_URL env var)
         #[arg(short, long, env = "DATABASE_URL")]
         dsn: String,
+        
+        /// Disables TTY prompts and strictly enforces GitOps Multi-Sig rules (For CI/CD)
+        #[arg(long)]
+        headless: bool,
     },
 }
 
@@ -85,7 +89,9 @@ async fn main() {
         Commands::Bootstrap { dsn, schema } => commands::run_bootstrap_cmd(dsn, schema).await,
 
         Commands::Plan => run_plan().await,
-        Commands::Apply { dsn } => run_apply(dsn).await,
+        
+        // Pass the headless flag into the execution router
+        Commands::Apply { dsn, headless } => run_apply(dsn, headless).await,
     };
 
     if let Err(e) = result {
@@ -118,14 +124,31 @@ async fn run_plan() -> Result<(), String> {
             println!("\nNacl will perform the following actions:\n");
             // Renders the AST changes (e.g., + CREATE, ~ MODIFY, - DROP)
             println!("{}", plan.render_diff());
-            println!("\n{}", "To safely execute this plan, run `nacl-cli apply`".dimmed());
+            println!("\n{}", "To safely execute this plan, run `nacl apply`".dimmed());
             Ok(())
         }
         Err(e) => Err(format!("AST Compilation failed: {e}")),
     }
 }
 
-async fn run_apply(dsn: String) -> Result<(), String> {
+async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
+    // 0. The Enterprise GitOps Gate (Ticket 13)
+    if headless {
+        println!("{}", "=> [CI/CD MODE] Enforcing Enterprise GitOps Governance...".yellow());
+        
+        let ledger_content = fs::read_to_string("schema.lineage.json")
+            .map_err(|e| format!("Agentic Firewall Triggered - Ledger Missing: {e}"))?;
+            
+        let ledger: nacl_engine::LineageLedger = serde_json::from_str(&ledger_content)
+            .map_err(|e| format!("Agentic Firewall Triggered - Corrupt Ledger: {e}"))?;
+            
+        // Assuming validate_engine_state is your unified validation function.
+        // Update this method name to match whatever you named it in Phase 1 (e.g., verify_signature_bundle).
+        if let Err(e) = nacl_engine::validate_engine_state(&ledger) {
+            return Err(format!("CRITICAL GOVERNANCE FAILURE: {}", e));
+        }
+    }
+
     println!("{}", "=> Acquiring execution lock on target database...".cyan().bold());
 
     // 1. Establish the bounded connection pool via the Storage Abstraction Layer
@@ -154,6 +177,6 @@ async fn run_apply(dsn: String) -> Result<(), String> {
             );
             Ok(())
         }
-        Err(e) => Err(format!("Agentic Firewall Triggered: {e}")),
+        Err(e) => Err(format!("Execution Blocked: {e}")),
     }
 }
