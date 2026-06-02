@@ -65,25 +65,48 @@ else
 fi
 cd ../..
 
-if command -v trivy &> /dev/null; then
-  echo "=> Security Pipeline - Trivy Filesystem Scan"
-  mv Cargo.lock Cargo.lock.bak
-  TRIVY_EXIT=0
-  trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret . || TRIVY_EXIT=$?
-  mv Cargo.lock.bak Cargo.lock
-  if [ "$TRIVY_EXIT" -ne 0 ]; then
-    echo "Trivy FS scan failed!"
-    exit $TRIVY_EXIT
-  fi
-else
-  echo "=> WARNING: Trivy binary not found natively. Skipping local filesystem scan."
+mkdir -p target/bin
+export PATH="$PWD/target/bin:$PATH"
+
+if ! command -v gitleaks &> /dev/null; then
+  echo "=> Installing Gitleaks locally..."
+  curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" | tar -xz -C ./target/bin gitleaks
 fi
 
-if command -v kubescape &> /dev/null; then
-  echo "=> Security Pipeline - Kubescape Scan"
-  kubescape scan --frameworks nsa --threshold 50 k8s/
+if ! command -v syft &> /dev/null; then
+  echo "=> Installing Syft locally..."
+  curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b ./target/bin v1.44.0 > /dev/null 2>&1
+fi
+
+if ! command -v grype &> /dev/null; then
+  echo "=> Installing Grype locally..."
+  curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh | sh -s -- -b ./target/bin v0.112.0 > /dev/null 2>&1
+fi
+
+if [ ! -d "./target/sec-venv" ]; then
+  echo "=> Setting up Python virtual environment for Semgrep & Checkov..."
+  python3 -m venv ./target/sec-venv
+  ./target/sec-venv/bin/pip install --quiet checkov==3.2.530 semgrep
+fi
+export PATH="$PWD/target/sec-venv/bin:$PATH"
+
+echo "=> Running Gitleaks..."
+gitleaks git --source . --report-format sarif --report-path gitleaks.sarif --exit-code 1 || { echo "Gitleaks found secrets!"; exit 1; }
+
+echo "=> Generating SBOM with Syft..."
+syft dir:. --output cyclonedx-json=sbom.cyclonedx.json --quiet
+
+echo "=> Scanning SBOM with Grype..."
+grype sbom:sbom.cyclonedx.json --fail-on high --output sarif --file grype-fs.sarif || { echo "Grype FS scan failed!"; exit 1; }
+
+echo "=> Running Semgrep CE..."
+semgrep scan --config auto --sarif --output semgrep.sarif --error --severity ERROR --severity WARNING . || { echo "Semgrep found issues!"; exit 1; }
+
+echo "=> Running Checkov..."
+if find . \( -name "*.tf" -o -name "*.yaml" -o -name "*.yml" -o -name "Dockerfile*" -o -name "*.json" \) -not -path "./.git/*" | grep -q .; then
+  checkov --directory . --framework all --output sarif --output-file checkov.sarif --soft-fail-on MEDIUM --hard-fail-on HIGH,CRITICAL --quiet || { echo "Checkov found issues!"; exit 1; }
 else
-  echo "=> WARNING: Kubescape binary not found natively. Skipping local Kubernetes manifest scan."
+  echo "=> No IaC files found, skipping Checkov."
 fi
 
 echo "=> Security Pipeline - Docker Build & Image Scan"
@@ -92,7 +115,8 @@ if ! docker info > /dev/null 2>&1; then
   echo "=> NOTE: These scans will still execute correctly on GitHub Actions."
 else
   docker build --tag gravitan:latest --file Dockerfile .
-  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy image --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,secret gravitan:latest
+  syft gravitan:latest --output cyclonedx-json=sbom-image.cyclonedx.json --quiet
+  grype sbom:sbom-image.cyclonedx.json --fail-on high || { echo "Grype Image scan failed!"; exit 1; }
 fi
 
 echo "=== UAC PIPELINE COMPLETED ==="
