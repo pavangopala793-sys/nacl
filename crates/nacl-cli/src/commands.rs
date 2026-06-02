@@ -29,6 +29,10 @@ pub fn run_init(force: bool) -> Result<(), String> {
     let lineage_content = "\
 {
   \"lineage_version\": \"1.0\",
+  \"governance_configuration\": {
+    \"min_signatures_required\": 1,
+    \"trusted_admin_public_keys\": []
+  },
   \"epochs\": []
 }
 ";
