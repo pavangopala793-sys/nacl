@@ -56,7 +56,7 @@ jobs:
         run: |
           curl -sSfL \
             "https://github.com/gitleaks/gitleaks/releases/download/${{ env.GITLEAKS_VERSION }}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz" \
-            | tar -xz -C /usr/local/bin gitleaks
+            | sudo tar -xz -C /usr/local/bin gitleaks
           gitleaks version
         env:
           GITLEAKS_VERSION: ${{ env.GITLEAKS_VERSION }}
@@ -98,13 +98,13 @@ jobs:
       - name: Install Syft (SBOM generator)
         run: |
           curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
-            | sh -s -- -b /usr/local/bin ${{ env.SYFT_VERSION }}
+            | sudo sh -s -- -b /usr/local/bin ${{ env.SYFT_VERSION }}
           syft version
 
       - name: Install Grype (CVE scanner)
         run: |
           curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
-            | sh -s -- -b /usr/local/bin ${{ env.GRYPE_VERSION }}
+            | sudo sh -s -- -b /usr/local/bin ${{ env.GRYPE_VERSION }}
           grype version
 
       - name: Generate SBOM with Syft
@@ -164,13 +164,13 @@ jobs:
         if: steps.check.outputs.exists == 'true'
         run: |
           curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
-            | sh -s -- -b /usr/local/bin ${{ env.SYFT_VERSION }}
+            | sudo sh -s -- -b /usr/local/bin ${{ env.SYFT_VERSION }}
 
       - name: Install Grype
         if: steps.check.outputs.exists == 'true'
         run: |
           curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
-            | sh -s -- -b /usr/local/bin ${{ env.GRYPE_VERSION }}
+            | sudo sh -s -- -b /usr/local/bin ${{ env.GRYPE_VERSION }}
 
       - name: Generate image SBOM with Syft
         if: steps.check.outputs.exists == 'true'
@@ -260,7 +260,7 @@ jobs:
       - name: Install Checkov (pinned version)
         if: steps.check-iac.outputs.exists == 'true'
         run: |
-          pip install checkov==${{ env.CHECKOV_VERSION }} --quiet
+          pipx install checkov==${{ env.CHECKOV_VERSION }}
           checkov --version
 
       - name: Run Checkov scan

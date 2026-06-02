@@ -1,3 +1,7 @@
 /target
 fuzz/corpus/
 fuzz/Cargo.lock
+
+*.sarif
+sbom*.json
+get-pip.py

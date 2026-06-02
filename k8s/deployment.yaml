@@ -4,7 +4,7 @@ metadata:
   name: nacl-cli-deployment
   namespace: prod
   annotations:
-    checkov.io/skip1: CKV2_K8S_6=No NetworkPolicy needed for sleep pod
+    checkov.io/skip1: CKV2_K8S_6=No NetworkPolicy needed for CLI pod
   labels:
     app: nacl-cli
 spec:
@@ -28,7 +28,7 @@ spec:
       - name: nacl-cli
         image: nacl-cli@sha256:7b3c1d9b3a0a38222a0a256976a14207914bdc416e7dd7a393080e72bdca5e28
         imagePullPolicy: Always
-        command: ["/bin/sh", "-c", "sleep infinity"]
+        # Removed command override so the Docker ENTRYPOINT runs natively
         resources:
           requests:
             memory: "64Mi"
@@ -36,14 +36,17 @@ spec:
           limits:
             memory: "128Mi"
             cpu: "500m"
+        volumeMounts:
+          - name: tmp-volume
+            mountPath: /tmp
         livenessProbe:
           exec:
-            command: ["cat", "/etc/os-release"]
+            command: ["/usr/local/bin/nacl-cli", "--help"]
           initialDelaySeconds: 5
           periodSeconds: 10
         readinessProbe:
           exec:
-            command: ["cat", "/etc/os-release"]
+            command: ["/usr/local/bin/nacl-cli", "--help"]
           initialDelaySeconds: 5
           periodSeconds: 10
         securityContext:
@@ -52,3 +55,6 @@ spec:
           capabilities:
             drop:
               - ALL
+      volumes:
+        - name: tmp-volume
+          emptyDir: {}
