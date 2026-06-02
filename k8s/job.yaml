@@ -35,16 +35,7 @@ spec:
         volumeMounts:
           - name: tmp-volume
             mountPath: /tmp
-        livenessProbe:
-          exec:
-            command: ["/usr/local/bin/nacl-cli", "--help"]
-          initialDelaySeconds: 5
-          periodSeconds: 10
-        readinessProbe:
-          exec:
-            command: ["/usr/local/bin/nacl-cli", "--help"]
-          initialDelaySeconds: 5
-          periodSeconds: 10
+
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

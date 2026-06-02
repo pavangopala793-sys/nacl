@@ -47,10 +47,10 @@ jobs:
     name: "Gitleaks · Git history secrets"
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout full history
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
-          fetch-depth: 1  # Only fetch current commit for file scanning
+          fetch-depth: 0   # CRITICAL: fetch full history, not just latest commit
 
       - name: Install Gitleaks (pinned version)
         run: |
@@ -61,10 +61,9 @@ jobs:
         env:
           GITLEAKS_VERSION: ${{ env.GITLEAKS_VERSION }}
 
-      - name: Run Gitleaks to detect secrets
+      - name: Scan full git history for secrets
         run: |
           gitleaks detect \
-            --no-git \
             --source . \
             --report-format sarif \
             --report-path gitleaks.sarif \
