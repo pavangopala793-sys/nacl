@@ -66,4 +66,4 @@ jobs:
           tool: cargo-llvm-cov
 
       - name: Assert Test Coverage Ceiling (Min 90%)
-        run: cargo llvm-cov --package gravitas-engine --all-features --fail-under-lines 90
+        run: cargo llvm-cov --package nacl-engine --all-features --fail-under-lines 90

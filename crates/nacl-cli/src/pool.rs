@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use deadpool_postgres::{Config, ManagerConfig, Pool, RecyclingMethod, Runtime};
-use gravitas_sal::executor::{DdlExecutor, ExecutorError};
+use nacl_sal::executor::{DdlExecutor, ExecutorError};
 use sqlparser::ast::Statement;
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::parser::Parser;

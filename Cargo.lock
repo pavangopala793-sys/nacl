@@ -704,58 +704,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gravitas-cli"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "clap",
- "colored",
- "deadpool-postgres",
- "dotenvy",
- "gravitas-engine",
- "gravitas-sal",
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlparser",
- "sqlx",
- "tokio",
- "tokio-postgres",
-]
-
-[[package]]
-name = "gravitas-engine"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "ed25519-dalek",
- "gravitas-sal",
- "hex",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
-]
-
-[[package]]
-name = "gravitas-proto"
-version = "0.1.0"
-
-[[package]]
-name = "gravitas-sal"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "gravitas-proto",
- "serde",
- "sqlx",
- "thiserror 2.0.18",
- "tokio",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1124,6 +1072,58 @@ dependencies = [
  "libc",
  "wasi 0.11.1+wasi-snapshot-preview1",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "nacl-cli"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "clap",
+ "colored",
+ "deadpool-postgres",
+ "dotenvy",
+ "hex",
+ "nacl-engine",
+ "nacl-sal",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlparser",
+ "sqlx",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "nacl-engine"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "ed25519-dalek",
+ "hex",
+ "nacl-sal",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
+name = "nacl-proto"
+version = "0.1.0"
+
+[[package]]
+name = "nacl-sal"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "nacl-proto",
+ "serde",
+ "sqlx",
+ "thiserror 2.0.18",
+ "tokio",
 ]
 
 [[package]]

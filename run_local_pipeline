@@ -57,7 +57,7 @@ cargo test --workspace --all-targets --locked
 echo "-------------------------------------------"
 echo " 7. Test Coverage Ceiling (cargo llvm-cov) "
 echo "-------------------------------------------"
-cargo llvm-cov --package gravitas-engine --all-features --fail-under-lines 90
+cargo llvm-cov --package nacl-engine --all-features --fail-under-lines 90
 
 echo "-------------------------------------------"
 echo " 8. Performance & L1 Cache (cargo bench)   "
@@ -79,9 +79,9 @@ echo "-------------------------------------------"
 rm -rf target/e2e_sandbox
 mkdir -p target/e2e_sandbox
 cd target/e2e_sandbox
-../../target/debug/gravitas-cli init
+../../target/debug/nacl-cli init
 
-if ! ../../target/debug/gravitas-cli init 2> err.log; then
+if ! ../../target/debug/nacl-cli init 2> err.log; then
   echo "CLI successfully intercepted and blocked duplicate initialization."
   cat err.log
   grep -q "Error: Workspace files already exist" err.log
@@ -94,7 +94,7 @@ echo "-------------------------------------------"
 echo " 11. E2E Sandbox - Force Overwrite Test    "
 echo "-------------------------------------------"
 echo "Attempting forced initialization override inside sandbox..."
-../../target/debug/gravitas-cli init --force
+../../target/debug/nacl-cli init --force
 echo "Forced overwrite completed successfully. Strict UAC standards satisfied."
 cd ../../
 

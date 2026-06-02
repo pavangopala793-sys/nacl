@@ -51,6 +51,50 @@ impl ExecutionPlan {
         script.push_str(&dialect.commit_transaction());
         script
     }
+
+    /// Compiles the execution plan into a single SQL string without transaction control blocks.
+    /// This is required when passing the payload to an executor that natively wraps queries in transactions.
+    #[must_use]
+    pub fn compile_mutations<D: DialectTranslator>(&self, dialect: &D) -> String {
+        if self.mutations.is_empty() {
+            return String::new();
+        }
+
+        let mut script = String::with_capacity(1024);
+        for mutation in &self.mutations {
+            script.push_str(&mutation.compile(dialect));
+            script.push('\n');
+        }
+
+        script
+    }
+
+    #[must_use]
+    pub fn render_diff(&self) -> String {
+        use std::fmt::Write;
+        if self.mutations.is_empty() {
+            return String::from("  No changes detected.");
+        }
+
+        let mut diff = String::new();
+        for mutation in &self.mutations {
+            match mutation {
+                SchemaMutation::CreateTable { name } => {
+                    let _ = writeln!(diff, "  + CREATE Table '{name}'");
+                }
+                SchemaMutation::DropTable { name } => {
+                    let _ = writeln!(diff, "  - DROP Table '{name}'");
+                }
+                SchemaMutation::AddColumn { table_name, column_name, .. } => {
+                    let _ = writeln!(diff, "  + ADD Column '{column_name}' to '{table_name}'");
+                }
+                SchemaMutation::DropColumn { table_name, column_name } => {
+                    let _ = writeln!(diff, "  - DROP Column '{column_name}' from '{table_name}'");
+                }
+            }
+        }
+        diff.trim_end().to_string()
+    }
 }
 
 // -----------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-// gravitas-sal: Storage Abstraction Layer (SAL) containing abstract traits and mock virtualization boundaries.
+// nacl-sal: Storage Abstraction Layer (SAL) containing abstract traits and mock virtualization boundaries.
 
 pub mod executor;
 

@@ -1,5 +1,5 @@
 [package]
-name = "gravitas-engine-fuzz"
+name = "nacl-engine-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2021"
@@ -9,8 +9,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-gravitas-engine = { path = "../crates/gravitas-engine" }
-gravitas-sal = { path = "../crates/gravitas-sal" }
+nacl-engine = { path = "../crates/nacl-engine" }
+nacl-sal = { path = "../crates/nacl-sal" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 

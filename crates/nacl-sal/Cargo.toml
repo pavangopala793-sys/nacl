@@ -1,5 +1,5 @@
 [package]
-name = "gravitas-sal"
+name = "nacl-sal"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-gravitas-proto = { workspace = true }
+nacl-proto = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
