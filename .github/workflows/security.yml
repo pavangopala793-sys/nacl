@@ -62,7 +62,7 @@ jobs:
 
       - name: Scan full git history for secrets
         run: |
-          gitleaks git \
+          gitleaks detect \
             --source . \
             --report-format sarif \
             --report-path gitleaks.sarif \
