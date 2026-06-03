@@ -214,14 +214,14 @@ impl LineageOrchestrator for LineageLedger {
             .as_secs() as i64;
 
         let resolved_emergency = emergency.or_else(|| {
-            crate::scheduler::BreakGlassScheduler::extract_bypass_tag(schema_infra_content).map(|ticket_id| {
-                EmergencyBypassMetadata {
+            crate::scheduler::BreakGlassScheduler::extract_bypass_tag(schema_infra_content).map(
+                |ticket_id| EmergencyBypassMetadata {
                     outage_ticket_id: ticket_id,
                     timestamp,
                     review_deadline: timestamp.saturating_add(86400),
                     is_resolved: false,
-                }
-            })
+                },
+            )
         });
 
         let new_epoch = Epoch {
