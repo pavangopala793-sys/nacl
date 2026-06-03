@@ -58,7 +58,7 @@ impl NaclExecutor {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct LineageLedger {
     pub lineage_version: String,
     pub governance_configuration: GovernanceConfig,
@@ -203,11 +203,10 @@ impl LineageOrchestrator for LineageLedger {
         hasher.update(schema_infra_content.as_bytes());
         let schema_hash = hex::encode(hasher.finalize());
 
-        let (id, parent_hash) = if let Some(last) = self.epochs.last() {
-            (last.id.saturating_add(1), last.schema_hash.clone())
-        } else {
-            (0, "genesis".to_string())
-        };
+        let (id, parent_hash) = self.epochs.last().map_or_else(
+            || (0, "genesis".to_string()),
+            |last| (last.id.saturating_add(1), last.schema_hash.clone())
+        );
 
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -226,7 +225,7 @@ impl LineageOrchestrator for LineageLedger {
                                 "Invalid emergency tag boundaries".into(),
                             )
                         })?;
-                        if let Some(end_quote) = remainder.find('"') {
+                        remainder.find('"').map_or(None, |end_quote| {
                             let ticket_id = remainder[..end_quote].to_string();
                             Some(EmergencyBypassMetadata {
                                 outage_ticket_id: ticket_id,
@@ -234,9 +233,7 @@ impl LineageOrchestrator for LineageLedger {
                                 review_deadline: timestamp.saturating_add(86400),
                                 is_resolved: false,
                             })
-                        } else {
-                            None
-                        }
+                        })
                     } else {
                         None
                     }
@@ -291,6 +288,7 @@ impl Default for NaclEngine<StatelessStorage> {
 
 impl<S: StorageAbstraction> NaclEngine<S> {
     #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::unused_async)]
+    #[allow(clippy::future_not_send)]
     pub async fn plan(&self, source_code: &str) -> Result<ExecutionPlan, String> {
         let tokens = crate::compiler::tokenizer::Tokenizer::new(source_code);
         let mut tokens_vec = Vec::new();
