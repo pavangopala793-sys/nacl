@@ -143,4 +143,42 @@ COMMIT;
 ";
         assert_eq!(script, expected_script);
     }
+
+    #[test]
+    fn test_compile_mutations() {
+        let mut plan = ExecutionPlan::new();
+        let dialect = PostgresDialect;
+        assert_eq!(plan.compile_mutations(&dialect), "");
+
+        plan.push(SchemaMutation::DropTable { name: String::from("users") });
+        plan.push(SchemaMutation::DropColumn {
+            table_name: String::from("posts"),
+            column_name: String::from("id"),
+        });
+
+        let script = plan.compile_mutations(&dialect);
+        assert_eq!(script, "DROP TABLE \"users\";\nALTER TABLE \"posts\" DROP COLUMN \"id\";\n");
+    }
+
+    #[test]
+    fn test_render_diff() {
+        let mut plan = ExecutionPlan::new();
+        assert_eq!(plan.render_diff(), "  No changes detected.");
+
+        plan.push(SchemaMutation::CreateTable { name: String::from("users") });
+        plan.push(SchemaMutation::DropTable { name: String::from("users") });
+        plan.push(SchemaMutation::AddColumn {
+            table_name: String::from("users"),
+            column_name: String::from("email"),
+            data_type: ColumnType::String(Some(255)),
+        });
+        plan.push(SchemaMutation::DropColumn {
+            table_name: String::from("users"),
+            column_name: String::from("email"),
+        });
+
+        let diff = plan.render_diff();
+        let expected = "  + CREATE Table 'users'\n  - DROP Table 'users'\n  + ADD Column 'email' to 'users'\n  - DROP Column 'email' from 'users'";
+        assert_eq!(diff, expected);
+    }
 }

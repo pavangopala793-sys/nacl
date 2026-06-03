@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -155,11 +155,13 @@ impl LineageOrchestrator for LineageLedger {
     }
 
     fn save_ledger(&self, path: &Path) -> Result<(), LedgerError> {
-        let content = serde_json::to_string_pretty(self)
+        let file = File::create(path).map_err(|e| LedgerError::IoError(e.to_string()))?;
+        let mut writer = std::io::BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut writer, self)
             .map_err(|e| LedgerError::SerializationError(e.to_string()))?;
-        let mut file = File::create(path).map_err(|e| LedgerError::IoError(e.to_string()))?;
-        file.write_all(content.as_bytes()).map_err(|e| LedgerError::IoError(e.to_string()))?;
-        file.write_all(b"\n").map_err(|e| LedgerError::IoError(e.to_string()))?;
+        std::io::Write::write_all(&mut writer, b"\n")
+            .map_err(|e| LedgerError::IoError(e.to_string()))?;
+        std::io::Write::flush(&mut writer).map_err(|e| LedgerError::IoError(e.to_string()))?;
         Ok(())
     }
 
@@ -270,13 +272,21 @@ impl Default for NaclEngine<StatelessStorage> {
 impl<S: StorageAbstraction> NaclEngine<S> {
     #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
     pub fn plan(&self, source_code: &str) -> Result<ExecutionPlan, crate::error::LedgerError> {
+        let estimated_tokens = source_code.len().max(10) / 5;
         let tokenizer = crate::compiler::tokenizer::Tokenizer::new(source_code);
-        let mut parser = crate::compiler::parser::Parser::new(tokenizer, 100)
-            .map_err(|e| crate::error::LedgerError::Governance(e.to_string()))?;
+        let mut parser = crate::compiler::parser::Parser::new(tokenizer, estimated_tokens)
+            .map_err(|e| crate::error::LedgerError::Governance(format!("Parse error: {e:?}")))?;
         let root = parser
             .parse_schema()
-            .map_err(|e| crate::error::LedgerError::Governance(format!("Parse error: {:?}", e)))?;
+            .map_err(|e| crate::error::LedgerError::Governance(format!("Parse error: {e:?}")))?;
         let parse_result = parser.finish(vec![]);
+
+        if !parse_result.errors.is_empty() {
+            return Err(crate::error::LedgerError::Governance(format!(
+                "Parse errors: {:?}",
+                parse_result.errors
+            )));
+        }
 
         let mut plan = ExecutionPlan::new();
 
@@ -359,6 +369,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use std::io::Write;
 
     #[test]
     fn test_cryptographic_chain_validation_pass() {
