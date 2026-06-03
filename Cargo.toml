@@ -42,8 +42,5 @@ sha2 = "0.10"
 hex = "0.4"
 dotenvy = "0.15"
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
-rand_core = "0.6.4"
-nacl-proto = { path = "crates/nacl-proto" }
-nacl-sal = { path = "crates/nacl-sal" }
-nacl-engine = { path = "crates/nacl-engine" }
+rand_core = { version = "0.6.4", features = ["getrandom"] }
 

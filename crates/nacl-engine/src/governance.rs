@@ -171,7 +171,7 @@ mod tests {
         let pk1_hex = hex::encode(key1.verifying_key().to_bytes());
         let pk2_hex = hex::encode(key2.verifying_key().to_bytes());
 
-        let ledger = setup_test_ledger(2, vec![pk1_hex.clone(), pk2_hex.clone()]);
+        let ledger = setup_test_ledger(2, vec![pk1_hex.clone(), pk2_hex]);
         let payload = b"migration_payload_with_allow_data_loss";
 
         let sig1_hex = hex::encode(key1.sign(payload).to_bytes());
@@ -350,7 +350,7 @@ mod tests {
         )
         .is_err());
 
-        let raw_sigs4 = vec![(valid_pk.clone(), sig_short.to_string())];
+        let raw_sigs4 = vec![(valid_pk, sig_short.to_string())];
         assert!(NaclGovernanceGate::verify_signature_bundle(
             &ledger, payload, raw_sigs4, true, None
         )

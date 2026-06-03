@@ -2,12 +2,12 @@
 
 use libfuzzer_sys::fuzz_target;
 use nacl_engine::{NaclEngine, LineageLedger, LineageOrchestrator};
-use nacl_sal::StorageAbstraction;
+use nacl_sal::{StorageAbstraction, SalError};
 
 struct MockStorage;
 
 impl StorageAbstraction for MockStorage {
-    fn query(&self, _query_string: &str) -> Result<String, String> {
+    fn query(&self, _query_string: &str) -> Result<String, SalError> {
         Ok("mocked".to_string())
     }
 }

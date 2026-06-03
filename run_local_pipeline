@@ -12,6 +12,7 @@ if ! command -v cargo-deny &> /dev/null; then cargo install --locked cargo-deny;
 if ! command -v cargo-audit &> /dev/null; then cargo install cargo-audit; fi
 if ! command -v cargo-llvm-cov &> /dev/null; then cargo install cargo-llvm-cov; fi
 if ! command -v cargo-fuzz &> /dev/null; then cargo install cargo-fuzz; fi
+if ! command -v cargo-machete &> /dev/null; then cargo install cargo-machete; fi
 
 # Ensure nightly toolchain is available for fuzzing
 rustup toolchain install nightly
@@ -39,15 +40,24 @@ echo "-------------------------------------------"
 cargo build --workspace --all-targets --locked
 
 echo "-------------------------------------------"
+echo " 4.5 Strict Unused Dependency Gate (cargo-machete)"
+echo "-------------------------------------------"
+cargo machete
+
+echo "-------------------------------------------"
 echo " 5. Strict Linting Gate (cargo clippy)     "
 echo "-------------------------------------------"
 cargo clippy --workspace --all-targets --locked -- \
   -D warnings \
+  -D clippy::pedantic \
+  -D clippy::nursery \
   -D clippy::indexing_slicing \
   -D clippy::unwrap_used \
   -D clippy::expect_used \
   -D clippy::panic \
-  -A clippy::needless_return
+  -A clippy::needless_return \
+  -A clippy::missing_errors_doc \
+  -A clippy::must_use_candidate
 
 echo "-------------------------------------------"
 echo " 6. Workspace Test Suite (cargo test)      "
@@ -129,14 +139,16 @@ if ! command -v grype &> /dev/null; then
 fi
 
 if [ ! -d "./target/sec-venv" ]; then
-  echo "=> Installing uv and creating isolated Python venv for Semgrep & Checkov..."
+  echo "=> Installing uv and creating isolated Python venv for Semgrep, Checkov & GenAI..."
   if ! command -v uv &> /dev/null; then
     curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$PWD/target/bin" sh
   fi
   uv venv ./target/sec-venv
-  uv pip install --python ./target/sec-venv semgrep checkov==3.2.530
+  uv pip install --python ./target/sec-venv semgrep checkov==3.2.530 google-genai
   export PATH="$PWD/target/sec-venv/bin:$PATH"
 else
+  # Ensure google-genai is installed if venv already existed
+  uv pip install --python ./target/sec-venv google-genai
   export PATH="$PWD/target/sec-venv/bin:$PATH"
 fi
 
@@ -191,6 +203,16 @@ else
   else
     echo "=> WARNING: Syft/Grype missing. Skipping container image CVE scan."
   fi
+fi
+
+echo "-------------------------------------------"
+echo " 13. Elite AI Architect Local Gauntlet     "
+echo "-------------------------------------------"
+if [ -f "scripts/local_ai_review.py" ]; then
+  echo "=> Running AI Architect analysis on uncommitted/staged diffs..."
+  python3 scripts/local_ai_review.py
+else
+  echo "=> WARNING: scripts/local_ai_review.py not found. Skipping local AI review."
 fi
 
 echo "==========================================="

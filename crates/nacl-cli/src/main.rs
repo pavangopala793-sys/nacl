@@ -88,7 +88,7 @@ async fn main() {
         }
         Commands::Bootstrap { dsn, schema } => commands::run_bootstrap_cmd(dsn, schema).await,
 
-        Commands::Plan => run_plan().await,
+        Commands::Plan => run_plan(),
 
         // Pass the headless flag into the execution router
         Commands::Apply { dsn, headless } => run_apply(dsn, headless).await,
@@ -108,7 +108,7 @@ async fn main() {
     }
 }
 
-async fn run_plan() -> Result<(), String> {
+fn run_plan() -> Result<(), String> {
     println!("{}", "=> Compiling Deterministic Execution Plan...".cyan().bold());
 
     // 1. Read the declarative target state
@@ -119,16 +119,12 @@ async fn run_plan() -> Result<(), String> {
     let engine = NaclEngine::default();
 
     // 3. Compute the topological diff (Target State - Current State)
-    match engine.plan(&schema_content).await {
-        Ok(plan) => {
-            println!("\nNacl will perform the following actions:\n");
-            // Renders the AST changes (e.g., + CREATE, ~ MODIFY, - DROP)
-            println!("{}", plan.render_diff());
-            println!("\n{}", "To safely execute this plan, run `nacl apply`".dimmed());
-            Ok(())
-        }
-        Err(e) => Err(format!("AST Compilation failed: {e}")),
-    }
+    let plan = engine.plan(&schema_content).map_err(|e| e.to_string())?;
+    println!("\nNacl will perform the following actions:\n");
+    // Renders the AST changes (e.g., + CREATE, ~ MODIFY, - DROP)
+    println!("{}", plan.render_diff());
+    println!("\n{}", "To safely execute this plan, run `nacl apply`".dimmed());
+    Ok(())
 }
 
 async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
@@ -160,8 +156,7 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
         .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
 
     let engine = NaclEngine::default();
-    let plan =
-        engine.plan(&schema_content).await.map_err(|e| format!("AST Compilation failed: {e}"))?;
+    let plan = engine.plan(&schema_content).map_err(|e| e.to_string())?;
 
     let sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect);
 

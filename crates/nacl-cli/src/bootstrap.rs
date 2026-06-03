@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Write;
 
@@ -11,6 +12,43 @@ fn map_sqlx_error(e: sqlx::Error) -> String {
         }
     }
     e.to_string()
+}
+
+struct EscapedString<'a>(&'a str);
+
+impl std::fmt::Display for EscapedString<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut last_end = 0;
+        for (i, c) in self.0.char_indices() {
+            if c == '"' {
+                f.write_str(&self.0[last_end..i])?;
+                f.write_str("\\\"")?;
+                last_end = i.saturating_add(1);
+            }
+        }
+        f.write_str(&self.0[last_end..])
+    }
+}
+
+struct NormalizedViewDef<'a>(&'a str);
+
+impl std::fmt::Display for NormalizedViewDef<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let trimmed = self.0.trim();
+        let mut last_end = 0;
+        for (i, c) in trimmed.char_indices() {
+            if c == '\n' || c == '"' {
+                f.write_str(&trimmed[last_end..i])?;
+                if c == '\n' {
+                    f.write_str(" ")?;
+                } else {
+                    f.write_str("\\\"")?;
+                }
+                last_end = i.saturating_add(1);
+            }
+        }
+        f.write_str(&trimmed[last_end..])
+    }
 }
 
 pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
@@ -310,24 +348,36 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
 
     // 6. Mapping Phase: Generate schema.infra DDL content
     let mut dsl = String::new();
-    dsl.push_str("# GRAV-001 Declarative Configuration\n");
-    dsl.push_str("# Grammar Version: 1.0.0\n");
-    dsl.push_str("# Target State Infrastructure Definitions\n\n");
+    dsl.try_reserve(table_order.len().saturating_mul(512)).map_err(|e| e.to_string())?;
+    writeln!(&mut dsl, "# GRAV-001 Declarative Configuration").map_err(|e| e.to_string())?;
+    writeln!(&mut dsl, "# Grammar Version: 1.0.0").map_err(|e| e.to_string())?;
+    writeln!(&mut dsl, "# Target State Infrastructure Definitions\n").map_err(|e| e.to_string())?;
 
     for tbl in &table_order {
-        dsl.push_str(&format!("table \"{}\" {{\n", tbl));
+        writeln!(&mut dsl, "table \"{}\" {{", EscapedString(tbl)).map_err(|e| e.to_string())?;
         if let Some(cols) = tables.get(tbl) {
             for col in cols {
                 let nullability = if col.nullable { "nullable" } else { "not null" };
-                let default_str = if let Some(ref def) = col.default_val {
-                    format!(" default {}", def)
+                if let Some(ref def) = col.default_val {
+                    writeln!(
+                        &mut dsl,
+                        "    column \"{}\" {} default {} {}",
+                        EscapedString(&col.name),
+                        col.col_type,
+                        def,
+                        nullability
+                    )
+                    .map_err(|e| e.to_string())?;
                 } else {
-                    "".to_string()
-                };
-                dsl.push_str(&format!(
-                    "    column \"{}\" {}{} {}\n",
-                    col.name, col.col_type, default_str, nullability
-                ));
+                    writeln!(
+                        &mut dsl,
+                        "    column \"{}\" {} {}",
+                        EscapedString(&col.name),
+                        col.col_type,
+                        nullability
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
             }
         }
 
@@ -339,10 +389,14 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                     let unique_str = if idx.is_unique { " unique" } else { "" };
                     // Parse columns from definition
                     let cols_list = parse_index_columns(&idx.definition);
-                    dsl.push_str(&format!(
-                        "    index \"{}\" ({}){}\n",
-                        idx.name, cols_list, unique_str
-                    ));
+                    writeln!(
+                        &mut dsl,
+                        "    index \"{}\" ({}){}",
+                        EscapedString(&idx.name),
+                        cols_list,
+                        unique_str
+                    )
+                    .map_err(|e| e.to_string())?;
                 }
             }
         }
@@ -353,8 +407,15 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                 dsl.push('\n');
                 for fk in fks {
                     // Normalize the FK definition: e.g. "FOREIGN KEY (user_id) REFERENCES users(id)"
-                    let clean_def = fk.definition.replace("FOREIGN KEY ", "");
-                    dsl.push_str(&format!("    foreign_key \"{}\" {}\n", fk.name, clean_def));
+                    let clean_def =
+                        fk.definition.strip_prefix("FOREIGN KEY ").unwrap_or(&fk.definition);
+                    writeln!(
+                        &mut dsl,
+                        "    foreign_key \"{}\" {}",
+                        EscapedString(&fk.name),
+                        clean_def
+                    )
+                    .map_err(|e| e.to_string())?;
                 }
             }
         }
@@ -364,20 +425,27 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
             if !checks.is_empty() {
                 dsl.push('\n');
                 for check in checks {
-                    dsl.push_str(&format!("    check \"{}\" {}\n", check.name, check.definition));
+                    writeln!(
+                        &mut dsl,
+                        "    check \"{}\" {}",
+                        EscapedString(&check.name),
+                        check.definition
+                    )
+                    .map_err(|e| e.to_string())?;
                 }
             }
         }
 
-        dsl.push_str("}\n\n");
+        writeln!(&mut dsl, "}}\n").map_err(|e| e.to_string())?;
     }
 
     for view in &views {
         // Normalize newlines in view definition
-        let clean_def = view.definition.trim().replace('\n', " ");
-        dsl.push_str(&format!("view \"{}\" {{\n", view.name));
-        dsl.push_str(&format!("    query = \"{}\"\n", clean_def));
-        dsl.push_str("}\n\n");
+        writeln!(&mut dsl, "view \"{}\" {{", EscapedString(&view.name))
+            .map_err(|e| e.to_string())?;
+        writeln!(&mut dsl, "    query = \"{}\"", NormalizedViewDef(&view.definition))
+            .map_err(|e| e.to_string())?;
+        writeln!(&mut dsl, "}}\n").map_err(|e| e.to_string())?;
     }
 
     // Write schema.infra

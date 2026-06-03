@@ -83,7 +83,7 @@ pub struct ExecutionPlan<'a> {
     pub validate_phase_6: Vec<String>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum DiffError {
     CyclicDeadlockUnresolved,
     LineageSignatureMismatch(String),

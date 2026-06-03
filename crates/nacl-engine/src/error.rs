@@ -1,4 +1,4 @@
-#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
 pub enum GovernanceError {
     InvalidPublicKeyFormat(String),
     InvalidSignatureFormat(String),
@@ -10,19 +10,19 @@ pub enum GovernanceError {
 impl std::fmt::Display for GovernanceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            GovernanceError::InvalidPublicKeyFormat(s) => {
+            Self::InvalidPublicKeyFormat(s) => {
                 write!(f, "Invalid public key format: {s}")
             }
-            GovernanceError::InvalidSignatureFormat(s) => {
+            Self::InvalidSignatureFormat(s) => {
                 write!(f, "Invalid signature format: {s}")
             }
-            GovernanceError::CryptographicVerificationFailed => {
+            Self::CryptographicVerificationFailed => {
                 write!(f, "Cryptographic verification failed")
             }
-            GovernanceError::QuorumNotReached { required, valid_found } => {
+            Self::QuorumNotReached { required, valid_found } => {
                 write!(f, "Quorum not reached: required {required}, valid found {valid_found}")
             }
-            GovernanceError::MissingRequiredSignatures => write!(f, "Missing required signatures"),
+            Self::MissingRequiredSignatures => write!(f, "Missing required signatures"),
         }
     }
 }
@@ -33,14 +33,14 @@ impl From<GovernanceError> for LedgerError {
     fn from(err: GovernanceError) -> Self {
         match err {
             GovernanceError::QuorumNotReached { required, valid_found } => {
-                LedgerError::GovernanceQuorumViolation { expected: required, actual: valid_found }
+                Self::GovernanceQuorumViolation { expected: required, actual: valid_found }
             }
-            _ => LedgerError::Governance(err.to_string()),
+            _ => Self::Governance(err.to_string()),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LedgerError {
     FileNotFound,
     IoError(String),
@@ -57,25 +57,25 @@ pub enum LedgerError {
 impl std::fmt::Display for LedgerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            LedgerError::FileNotFound => write!(f, "Ledger file not found"),
-            LedgerError::IoError(s) => write!(f, "I/O Error: {s}"),
-            LedgerError::SerializationError(s) => write!(f, "Serialization Error: {s}"),
-            LedgerError::CryptographicMismatchedChain(s) => {
+            Self::FileNotFound => write!(f, "Ledger file not found"),
+            Self::IoError(s) => write!(f, "I/O Error: {s}"),
+            Self::SerializationError(s) => write!(f, "Serialization Error: {s}"),
+            Self::CryptographicMismatchedChain(s) => {
                 write!(f, "Cryptographic Chain Mismatch: {s}")
             }
-            LedgerError::InvalidEpochSequence(s) => write!(f, "Invalid Epoch Sequence: {s}"),
-            LedgerError::Other(s) => write!(f, "Error: {s}"),
-            LedgerError::Governance(s) => write!(f, "Governance Error: {s}"),
-            LedgerError::GovernanceQuorumViolation { expected, actual } => {
+            Self::InvalidEpochSequence(s) => write!(f, "Invalid Epoch Sequence: {s}"),
+            Self::Other(s) => write!(f, "Error: {s}"),
+            Self::Governance(s) => write!(f, "Governance Error: {s}"),
+            Self::GovernanceQuorumViolation { expected, actual } => {
                 write!(
                     f,
                     "Governance Quorum Violation: Expected {expected} valid signatures, but only found {actual}"
                 )
             }
-            LedgerError::EmergencyBypassTriggered { ticket_id } => {
+            Self::EmergencyBypassTriggered { ticket_id } => {
                 write!(f, "Emergency Bypass Triggered: Outage Ticket {ticket_id}")
             }
-            LedgerError::RollbackExpired { ticket_id, expired_at } => {
+            Self::RollbackExpired { ticket_id, expired_at } => {
                 write!(f, "Rollback Expired: Outage Ticket {ticket_id} has expired at {expired_at}")
             }
         }
@@ -130,8 +130,8 @@ mod error_tests {
         assert!(le8.to_string().contains("Governance Quorum Violation"));
         assert!(le9.to_string().contains("Emergency Bypass Triggered"));
 
-        let _ = le1.clone();
-        let _ = ge1.clone();
+        let _ = le1;
+        let _ = ge1;
     }
 
     #[test]

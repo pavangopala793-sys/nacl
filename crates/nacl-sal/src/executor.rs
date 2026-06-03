@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use thiserror::Error;
 
-#[derive(Debug, Error, PartialEq)]
+#[derive(Debug, Error, PartialEq, Eq)]
 pub enum ExecutorError {
     #[error("Database connection acquisition failed: {0}")]
     ConnectionFailed(String),

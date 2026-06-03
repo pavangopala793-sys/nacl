@@ -16,7 +16,7 @@ pub struct NaclEngine<S: StorageAbstraction> {
 }
 
 impl<S: StorageAbstraction> NaclEngine<S> {
-    pub fn new(storage: S) -> Self {
+    pub const fn new(storage: S) -> Self {
         Self { storage }
     }
 
@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -58,20 +58,20 @@ impl NaclExecutor {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct LineageLedger {
     pub lineage_version: String,
     pub governance_configuration: GovernanceConfig,
     pub epochs: Vec<Epoch>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct GovernanceConfig {
     pub min_signatures_required: u32,
     pub trusted_admin_public_keys: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Epoch {
     pub id: u64,
     pub timestamp: i64,
@@ -83,7 +83,7 @@ pub struct Epoch {
     pub emergency_bypass: Option<EmergencyBypassMetadata>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct RenameMorphism {
     pub entity_type: String, // "Table" or "Column"
     pub table_context: Option<String>,
@@ -91,7 +91,7 @@ pub struct RenameMorphism {
     pub new_name: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct EmergencyBypassMetadata {
     pub outage_ticket_id: String,
     pub timestamp: i64,
@@ -146,7 +146,7 @@ impl LineageOrchestrator for LineageLedger {
         let mut file = File::open(path).map_err(|e| LedgerError::IoError(e.to_string()))?;
         let mut content = String::new();
         file.read_to_string(&mut content).map_err(|e| LedgerError::IoError(e.to_string()))?;
-        let ledger: LineageLedger = serde_json::from_str(&content)
+        let ledger: Self = serde_json::from_str(&content)
             .map_err(|e| LedgerError::SerializationError(e.to_string()))?;
 
         // Verify chain integrity upon loading
@@ -155,11 +155,13 @@ impl LineageOrchestrator for LineageLedger {
     }
 
     fn save_ledger(&self, path: &Path) -> Result<(), LedgerError> {
-        let content = serde_json::to_string_pretty(self)
+        let file = File::create(path).map_err(|e| LedgerError::IoError(e.to_string()))?;
+        let mut writer = std::io::BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut writer, self)
             .map_err(|e| LedgerError::SerializationError(e.to_string()))?;
-        let mut file = File::create(path).map_err(|e| LedgerError::IoError(e.to_string()))?;
-        file.write_all(content.as_bytes()).map_err(|e| LedgerError::IoError(e.to_string()))?;
-        file.write_all(b"\n").map_err(|e| LedgerError::IoError(e.to_string()))?;
+        std::io::Write::write_all(&mut writer, b"\n")
+            .map_err(|e| LedgerError::IoError(e.to_string()))?;
+        std::io::Write::flush(&mut writer).map_err(|e| LedgerError::IoError(e.to_string()))?;
         Ok(())
     }
 
@@ -203,48 +205,26 @@ impl LineageOrchestrator for LineageLedger {
         hasher.update(schema_infra_content.as_bytes());
         let schema_hash = hex::encode(hasher.finalize());
 
-        let (id, parent_hash) = if let Some(last) = self.epochs.last() {
-            (last.id.saturating_add(1), last.schema_hash.clone())
-        } else {
-            (0, "genesis".to_string())
-        };
+        let (id, parent_hash) = self.epochs.last().map_or_else(
+            || (0, "genesis".to_string()),
+            |last| (last.id.saturating_add(1), last.schema_hash.clone()),
+        );
 
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
 
-        let resolved_emergency = match emergency {
-            Some(metadata) => Some(metadata),
-            None => {
-                if let Some(pos) = schema_infra_content.find("@break_glass_emergency_bypass") {
-                    let sub = &schema_infra_content[pos..];
-                    if let Some(start_quote) = sub.find('"') {
-                        let start_quote_plus_1 = start_quote.saturating_add(1);
-                        let remainder = sub.get(start_quote_plus_1..).ok_or_else(|| {
-                            LedgerError::SerializationError(
-                                "Invalid emergency tag boundaries".into(),
-                            )
-                        })?;
-                        if let Some(end_quote) = remainder.find('"') {
-                            let ticket_id = remainder[..end_quote].to_string();
-                            Some(EmergencyBypassMetadata {
-                                outage_ticket_id: ticket_id,
-                                timestamp,
-                                review_deadline: timestamp.saturating_add(86400),
-                                is_resolved: false,
-                            })
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
-        };
+        let resolved_emergency = emergency.or_else(|| {
+            crate::scheduler::BreakGlassScheduler::extract_bypass_tag(schema_infra_content).map(
+                |ticket_id| EmergencyBypassMetadata {
+                    outage_ticket_id: ticket_id,
+                    timestamp,
+                    review_deadline: timestamp.saturating_add(86400),
+                    is_resolved: false,
+                },
+            )
+        });
 
         let new_epoch = Epoch {
             id,
@@ -290,62 +270,87 @@ impl Default for NaclEngine<StatelessStorage> {
 }
 
 impl<S: StorageAbstraction> NaclEngine<S> {
-    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::unused_async)]
-    pub async fn plan(&self, source_code: &str) -> Result<ExecutionPlan, String> {
-        let tokens = crate::compiler::tokenizer::Tokenizer::new(source_code);
-        let mut tokens_vec = Vec::new();
-        let mut t = tokens;
-        while let Ok(Some(token)) = t.next_token() {
-            tokens_vec.push(token);
+    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+    pub fn plan(&self, source_code: &str) -> Result<ExecutionPlan, crate::error::LedgerError> {
+        let estimated_tokens = source_code.len().max(10) / 5;
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new(source_code);
+        let mut parser = crate::compiler::parser::Parser::new(tokenizer, estimated_tokens);
+        let root = parser
+            .parse_schema()
+            .map_err(|e| crate::error::LedgerError::Governance(format!("Parse error: {e:?}")))?;
+        let parse_result = parser.finish(vec![]);
+
+        if !parse_result.errors.is_empty() {
+            return Err(crate::error::LedgerError::Governance(format!(
+                "Parse errors: {:?}",
+                parse_result.errors
+            )));
         }
-        let mut parser = crate::compiler::parser::Parser::new(tokens_vec.clone().into_iter(), 100);
-        let root = parser.parse_expression(0).unwrap_or(crate::compiler::parser::NodeId(0));
-        let _res = parser.finish(vec![root]);
 
         let mut plan = ExecutionPlan::new();
 
-        // Basic AST mapping: iterate tokens to find table and column definitions
-        let mut current_table: Option<String> = None;
-        let mut i = 0;
-        while i < tokens_vec.len() {
-            let kind = tokens_vec[i].kind;
-
-            if kind == crate::compiler::tokenizer::TokenKind::Table {
-                if i + 1 < tokens_vec.len() {
-                    let next_kind = tokens_vec[i + 1].kind;
-                    if next_kind == crate::compiler::tokenizer::TokenKind::StringLiteral
-                        || next_kind == crate::compiler::tokenizer::TokenKind::Identifier
+        if let Some(mut current_table) = root {
+            while let Some(table_node) = parse_result.arena.get(current_table) {
+                if let crate::compiler::parser::AstNode::Table {
+                    name: table_name_id,
+                    body,
+                    next,
+                    ..
+                } = table_node
+                {
+                    let next_table = *next;
+                    if let Some(crate::compiler::parser::AstNode::Identifier {
+                        name: t_name, ..
+                    }) = parse_result.arena.get(*table_name_id)
                     {
-                        let table_name =
-                            tokens_vec[i + 1].lexeme.trim_matches('"').trim_matches('\'');
                         plan.push(crate::compiler::mutation::SchemaMutation::CreateTable {
-                            name: table_name.to_string(),
+                            name: (*t_name).to_string(),
                         });
-                        current_table = Some(table_name.to_string());
-                    }
-                }
-            } else if kind == crate::compiler::tokenizer::TokenKind::Column {
-                if let Some(ref tbl) = current_table {
-                    if i + 1 < tokens_vec.len() {
-                        let next_kind = tokens_vec[i + 1].kind;
-                        if next_kind == crate::compiler::tokenizer::TokenKind::StringLiteral
-                            || next_kind == crate::compiler::tokenizer::TokenKind::Identifier
-                        {
-                            let col_name =
-                                tokens_vec[i + 1].lexeme.trim_matches('"').trim_matches('\'');
-                            plan.push(crate::compiler::mutation::SchemaMutation::AddColumn {
-                                table_name: tbl.clone(),
-                                column_name: col_name.to_string(),
-                                data_type: crate::compiler::dialect::ColumnType::String(Some(255)), // Mock type for now
-                            });
+                        if let Some(mut current_col) = *body {
+                            while let Some(col_node) = parse_result.arena.get(current_col) {
+                                if let crate::compiler::parser::AstNode::Column {
+                                    name: col_name_id,
+                                    next: col_next,
+                                    ..
+                                } = col_node
+                                {
+                                    let next_col = *col_next;
+                                    if let Some(crate::compiler::parser::AstNode::Identifier {
+                                        name: c_name,
+                                        ..
+                                    }) = parse_result.arena.get(*col_name_id)
+                                    {
+                                        plan.push(
+                                            crate::compiler::mutation::SchemaMutation::AddColumn {
+                                                table_name: (*t_name).to_string(),
+                                                column_name: (*c_name).to_string(),
+                                                data_type:
+                                                    crate::compiler::dialect::ColumnType::String(
+                                                        Some(255),
+                                                    ), // Mock type for now
+                                            },
+                                        );
+                                    }
+                                    if let Some(n) = next_col {
+                                        current_col = n;
+                                    } else {
+                                        break;
+                                    }
+                                } else {
+                                    break;
+                                }
+                            }
                         }
                     }
+                    if let Some(n) = next_table {
+                        current_table = n;
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
                 }
-            } else if kind == crate::compiler::tokenizer::TokenKind::RightBrace {
-                current_table = None;
             }
-
-            i += 1;
         }
 
         Ok(plan)
@@ -363,6 +368,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use std::io::Write;
 
     #[test]
     fn test_cryptographic_chain_validation_pass() {
@@ -645,5 +651,31 @@ mod tests {
         let result = engine.apply_plan("FAIL").await;
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Nacl Governance Gateway triggered rollback"));
+    }
+
+    #[test]
+    fn test_plan_error_on_lexer_error() {
+        let storage = MockStorage;
+        let engine = NaclEngine::new(storage);
+        let res = engine.plan("/* unclosed block");
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_plan_error_on_parse_error() {
+        let storage = MockStorage;
+        let engine = NaclEngine::new(storage);
+        let res = engine.plan("table {");
+        assert!(res.is_err());
+    }
+    #[test]
+    fn test_nacl_engine_plan_multiple() {
+        let engine = NaclEngine::default();
+        let source = "table users { column id int column name varchar } table posts { column title varchar }";
+        let plan = engine.plan(source).unwrap();
+        let sql = plan.render_diff();
+        assert!(sql.contains("users"));
+        assert!(sql.contains("posts"));
+        assert!(sql.contains("id"));
     }
 }
