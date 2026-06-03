@@ -215,32 +215,13 @@ impl LineageOrchestrator for LineageLedger {
 
         let resolved_emergency = match emergency {
             Some(metadata) => Some(metadata),
-            None => {
-                if let Some(pos) = schema_infra_content.find("@break_glass_emergency_bypass") {
-                    let sub = &schema_infra_content[pos..];
-                    if let Some(start_quote) = sub.find('"') {
-                        let start_quote_plus_1 = start_quote.saturating_add(1);
-                        let remainder = sub.get(start_quote_plus_1..).ok_or_else(|| {
-                            LedgerError::SerializationError(
-                                "Invalid emergency tag boundaries".into(),
-                            )
-                        })?;
-                        remainder.find('"').map(|end_quote| {
-                            let ticket_id = remainder[..end_quote].to_string();
-                            EmergencyBypassMetadata {
-                                outage_ticket_id: ticket_id,
-                                timestamp,
-                                review_deadline: timestamp.saturating_add(86400),
-                                is_resolved: false,
-                            }
-                        })
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
+            None => crate::scheduler::BreakGlassScheduler::extract_bypass_tag(schema_infra_content)
+                .map(|ticket_id| EmergencyBypassMetadata {
+                    outage_ticket_id: ticket_id,
+                    timestamp,
+                    review_deadline: timestamp.saturating_add(86400),
+                    is_resolved: false,
+                }),
         };
 
         let new_epoch = Epoch {

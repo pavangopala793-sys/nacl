@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::Write;
 
@@ -310,12 +311,12 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
 
     // 6. Mapping Phase: Generate schema.infra DDL content
     let mut dsl = String::new();
-    dsl.push_str("# GRAV-001 Declarative Configuration\n");
-    dsl.push_str("# Grammar Version: 1.0.0\n");
-    dsl.push_str("# Target State Infrastructure Definitions\n\n");
+    let _ = writeln!(&mut dsl, "# GRAV-001 Declarative Configuration");
+    let _ = writeln!(&mut dsl, "# Grammar Version: 1.0.0");
+    let _ = writeln!(&mut dsl, "# Target State Infrastructure Definitions\n");
 
     for tbl in &table_order {
-        dsl.push_str(&format!("table \"{}\" {{\n", tbl));
+        let _ = writeln!(&mut dsl, "table \"{}\" {{", tbl);
         if let Some(cols) = tables.get(tbl) {
             for col in cols {
                 let nullability = if col.nullable { "nullable" } else { "not null" };
@@ -323,10 +324,11 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                     .default_val
                     .as_ref()
                     .map_or_else(|| "".to_string(), |def| format!(" default {}", def));
-                dsl.push_str(&format!(
-                    "    column \"{}\" {}{} {}\n",
+                let _ = writeln!(
+                    &mut dsl,
+                    "    column \"{}\" {}{} {}",
                     col.name, col.col_type, default_str, nullability
-                ));
+                );
             }
         }
 
@@ -338,10 +340,11 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                     let unique_str = if idx.is_unique { " unique" } else { "" };
                     // Parse columns from definition
                     let cols_list = parse_index_columns(&idx.definition);
-                    dsl.push_str(&format!(
-                        "    index \"{}\" ({}){}\n",
+                    let _ = writeln!(
+                        &mut dsl,
+                        "    index \"{}\" ({}){}",
                         idx.name, cols_list, unique_str
-                    ));
+                    );
                 }
             }
         }
@@ -353,7 +356,7 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                 for fk in fks {
                     // Normalize the FK definition: e.g. "FOREIGN KEY (user_id) REFERENCES users(id)"
                     let clean_def = fk.definition.replace("FOREIGN KEY ", "");
-                    dsl.push_str(&format!("    foreign_key \"{}\" {}\n", fk.name, clean_def));
+                    let _ = writeln!(&mut dsl, "    foreign_key \"{}\" {}", fk.name, clean_def);
                 }
             }
         }
@@ -363,20 +366,20 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
             if !checks.is_empty() {
                 dsl.push('\n');
                 for check in checks {
-                    dsl.push_str(&format!("    check \"{}\" {}\n", check.name, check.definition));
+                    let _ = writeln!(&mut dsl, "    check \"{}\" {}", check.name, check.definition);
                 }
             }
         }
 
-        dsl.push_str("}\n\n");
+        let _ = writeln!(&mut dsl, "}}\n");
     }
 
     for view in &views {
         // Normalize newlines in view definition
         let clean_def = view.definition.trim().replace('\n', " ");
-        dsl.push_str(&format!("view \"{}\" {{\n", view.name));
-        dsl.push_str(&format!("    query = \"{}\"\n", clean_def));
-        dsl.push_str("}\n\n");
+        let _ = writeln!(&mut dsl, "view \"{}\" {{", view.name);
+        let _ = writeln!(&mut dsl, "    query = \"{}\"", clean_def);
+        let _ = writeln!(&mut dsl, "}}\n");
     }
 
     // Write schema.infra
