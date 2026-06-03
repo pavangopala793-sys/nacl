@@ -3,9 +3,8 @@ name: UAC - User Acceptance Crypt
 on:
   push:
     branches: [ main, staging ]
-  # Note to AI Architect: The pull_request trigger is intentionally removed 
-  # from uac.yml to conserve build minutes. PRs are fully verified by ci.yml 
-  # and our aggressive run_local_pipeline gate.
+  pull_request:
+    branches: [ main, staging ]
 permissions:
   contents: read
 

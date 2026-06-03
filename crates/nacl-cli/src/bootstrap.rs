@@ -14,6 +14,43 @@ fn map_sqlx_error(e: sqlx::Error) -> String {
     e.to_string()
 }
 
+struct EscapedString<'a>(&'a str);
+
+impl std::fmt::Display for EscapedString<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut last_end = 0;
+        for (i, c) in self.0.char_indices() {
+            if c == '"' {
+                f.write_str(&self.0[last_end..i])?;
+                f.write_str("\\\"")?;
+                last_end = i.saturating_add(1);
+            }
+        }
+        f.write_str(&self.0[last_end..])
+    }
+}
+
+struct NormalizedViewDef<'a>(&'a str);
+
+impl std::fmt::Display for NormalizedViewDef<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let trimmed = self.0.trim();
+        let mut last_end = 0;
+        for (i, c) in trimmed.char_indices() {
+            if c == '\n' || c == '"' {
+                f.write_str(&trimmed[last_end..i])?;
+                if c == '\n' {
+                    f.write_str(" ")?;
+                } else {
+                    f.write_str("\\\"")?;
+                }
+                last_end = i.saturating_add(1);
+            }
+        }
+        f.write_str(&trimmed[last_end..])
+    }
+}
+
 pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
     // 1. Establish connection pool
     let pool = PgPool::connect(dsn).await.map_err(map_sqlx_error)?;
@@ -317,8 +354,7 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
     writeln!(&mut dsl, "# Target State Infrastructure Definitions\n").map_err(|e| e.to_string())?;
 
     for tbl in &table_order {
-        writeln!(&mut dsl, "table \"{}\" {{", tbl.replace('"', "\\\""))
-            .map_err(|e| e.to_string())?;
+        writeln!(&mut dsl, "table \"{}\" {{", EscapedString(tbl)).map_err(|e| e.to_string())?;
         if let Some(cols) = tables.get(tbl) {
             for col in cols {
                 let nullability = if col.nullable { "nullable" } else { "not null" };
@@ -326,7 +362,7 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                     writeln!(
                         &mut dsl,
                         "    column \"{}\" {} default {} {}",
-                        col.name.replace('"', "\\\""),
+                        EscapedString(&col.name),
                         col.col_type,
                         def,
                         nullability
@@ -336,7 +372,7 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                     writeln!(
                         &mut dsl,
                         "    column \"{}\" {} {}",
-                        col.name.replace('"', "\\\""),
+                        EscapedString(&col.name),
                         col.col_type,
                         nullability
                     )
@@ -356,7 +392,7 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                     writeln!(
                         &mut dsl,
                         "    index \"{}\" ({}){}",
-                        idx.name.replace('"', "\\\""),
+                        EscapedString(&idx.name),
                         cols_list,
                         unique_str
                     )
@@ -371,11 +407,12 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                 dsl.push('\n');
                 for fk in fks {
                     // Normalize the FK definition: e.g. "FOREIGN KEY (user_id) REFERENCES users(id)"
-                    let clean_def = fk.definition.replace("FOREIGN KEY ", "");
+                    let clean_def =
+                        fk.definition.strip_prefix("FOREIGN KEY ").unwrap_or(&fk.definition);
                     writeln!(
                         &mut dsl,
                         "    foreign_key \"{}\" {}",
-                        fk.name.replace('"', "\\\""),
+                        EscapedString(&fk.name),
                         clean_def
                     )
                     .map_err(|e| e.to_string())?;
@@ -391,7 +428,7 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                     writeln!(
                         &mut dsl,
                         "    check \"{}\" {}",
-                        check.name.replace('"', "\\\""),
+                        EscapedString(&check.name),
                         check.definition
                     )
                     .map_err(|e| e.to_string())?;
@@ -404,10 +441,10 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
 
     for view in &views {
         // Normalize newlines in view definition
-        let clean_def = view.definition.trim().replace('\n', " ").replace('"', "\\\"");
-        writeln!(&mut dsl, "view \"{}\" {{", view.name.replace('"', "\\\""))
+        writeln!(&mut dsl, "view \"{}\" {{", EscapedString(&view.name))
             .map_err(|e| e.to_string())?;
-        writeln!(&mut dsl, "    query = \"{}\"", clean_def).map_err(|e| e.to_string())?;
+        writeln!(&mut dsl, "    query = \"{}\"", NormalizedViewDef(&view.definition))
+            .map_err(|e| e.to_string())?;
         writeln!(&mut dsl, "}}\n").map_err(|e| e.to_string())?;
     }
 
