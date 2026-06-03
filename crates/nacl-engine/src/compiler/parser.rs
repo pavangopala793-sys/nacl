@@ -108,7 +108,7 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
     fn expect_name(&mut self) -> Result<Token<'a>, ParseError> {
         let peeked = self.tokens.peek().map(|t| t.kind);
         match peeked {
-            Some(TokenKind::StringLiteral) | Some(TokenKind::Identifier) => self.advance(),
+            Some(TokenKind::StringLiteral | TokenKind::Identifier) => self.advance(),
             Some(found) => {
                 let token = self.advance()?;
                 Err(ParseError::UnexpectedToken {

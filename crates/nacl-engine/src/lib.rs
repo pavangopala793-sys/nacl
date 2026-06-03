@@ -272,7 +272,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
     pub fn plan(&self, source_code: &str) -> ExecutionPlan {
         let tokenizer = crate::compiler::tokenizer::Tokenizer::new(source_code);
         let mut parser = crate::compiler::parser::Parser::new(tokenizer, 100);
-        let root = parser.parse_schema().unwrap_or_else(|e| panic!("Parse error: {:?}", e));
+        let root = parser.parse_schema().unwrap_or_else(|e| panic!("Parse error: {e:?}"));
         let parse_result = parser.finish(vec![]);
 
         let mut plan = ExecutionPlan::new();
@@ -638,5 +638,21 @@ mod tests {
         let result = engine.apply_plan("FAIL").await;
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Nacl Governance Gateway triggered rollback"));
+    }
+
+    #[test]
+    #[should_panic(expected = "Lexer error")]
+    fn test_plan_panic_on_lexer_error() {
+        let storage = MockStorage;
+        let engine = NaclEngine::new(storage);
+        let _ = engine.plan("/* unclosed block");
+    }
+
+    #[test]
+    #[should_panic(expected = "Parse error")]
+    fn test_plan_panic_on_parse_error() {
+        let storage = MockStorage;
+        let engine = NaclEngine::new(storage);
+        let _ = engine.plan("table {");
     }
 }
