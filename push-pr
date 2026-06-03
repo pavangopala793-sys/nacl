@@ -1,0 +1,138 @@
+#!/bin/bash
+# push-pr: Script to commit, push, and automatically create/update the GitHub PR using ticketinfo.txt
+
+set -euo pipefail
+
+GRAVITAN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$GRAVITAN_DIR" || exit 1
+
+# 1. Check if ticketinfo.txt exists
+if [ -f "ticketinfo.txt" ]; then
+  echo "📄 ticketinfo.txt found! Extracting PR details..."
+  # 2. Extract Title and Description
+  TITLE=$(grep -i "^Title:" ticketinfo.txt | sed 's/^[Tt]itle:[[:space:]]*//')
+  DESC=$(sed -n '/^[Dd]escription:/,$p' ticketinfo.txt | sed 's/^[Dd]escription:[[:space:]]*//')
+
+  if [ -z "$TITLE" ]; then
+    BRANCH=$(git branch --show-current)
+    if [[ "$BRANCH" =~ ticket-([0-9]+) ]]; then
+      TITLE="Ticket ${BASH_REMATCH[1]}: Automated Payload"
+    else
+      TITLE="$BRANCH"
+    fi
+  fi
+else
+  echo "ℹ️ ticketinfo.txt not found. Proceeding with default PR details."
+  BRANCH=$(git branch --show-current)
+  if [[ "$BRANCH" =~ ticket-([0-9]+) ]]; then
+    TITLE="Ticket ${BASH_REMATCH[1]}: Automated Payload"
+  else
+    TITLE="$BRANCH"
+  fi
+  DESC="Automated pull request payload generated via workflow."
+fi
+
+# 3. Check git status
+BRANCH=$(git branch --show-current)
+echo "🌿 Current Branch: $BRANCH"
+
+# 4. Stage and commit changes if there are any
+if [ -n "$(git status --porcelain)" ]; then
+  # Check if there are unstaged changes
+  if ! git diff --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
+    if [ "${AUTO_STAGE:-0}" = "1" ]; then
+      echo "🤖 AUTO_STAGE=1 detected. Automatically staging ALL files (including untracked)."
+      git add -A
+    else
+      echo "⚠️ Warning: You have unstaged modifications or untracked files."
+      read -p "👉 Do you want to stage all files? (y/n): " STAGE_TRACKED
+      if [[ "$STAGE_TRACKED" =~ ^[Yy]$ ]]; then
+        git add -A
+      else
+        echo "❌ Aborting. Please stage your changes manually using 'git add' before running push-pr."
+        exit 1
+      fi
+    fi
+  fi
+  
+  # Check if we have staged changes now
+  if ! git diff --cached --quiet; then
+    if [ -n "${AUTO_COMMIT_MSG:-}" ]; then
+      MSG="$AUTO_COMMIT_MSG"
+      echo "🤖 AUTO_COMMIT_MSG detected. Using message: $MSG"
+    else
+      # Prompt for a custom commit message
+      read -p "📝 Enter commit message: " MSG
+      if [ -z "$MSG" ]; then
+        MSG="feat: implement requirements for ticket"
+      fi
+    fi
+    
+    echo "📦 Committing changes..."
+    git commit -m "$MSG"
+  else
+    echo "✅ No staged tracked changes to commit."
+  fi
+else
+  echo "✅ No modified or uncommitted changes."
+fi
+
+# 5. Push changes to origin
+echo "🚀 Pushing changes to origin $BRANCH..."
+git push -u origin "$BRANCH"
+
+# 6. Check if gh CLI is authenticated
+if ! gh auth status &>/dev/null; then
+  echo "⚠️ GitHub CLI (gh) is installed but not authenticated."
+  echo "👉 Please run 'gh auth login' to enable automatic PR creation and updates!"
+  exit 0
+fi
+
+# 7. Create or edit PR
+echo "🔄 Synchronizing Pull Request details with GitHub..."
+PR_NUMBER=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number' 2>/dev/null || echo "")
+
+if [ -n "$PR_NUMBER" ] && [ "$PR_NUMBER" != "null" ]; then
+  if [ -n "$TITLE" ]; then
+    echo "📝 Updating existing Pull Request #$PR_NUMBER..."
+    gh pr edit "$PR_NUMBER" --title "$TITLE" --body "$DESC" || echo "⚠️ Warning: Failed to edit PR details via gh CLI."
+    echo "✅ Pull Request successfully updated!"
+  else
+    echo "✅ Pull Request already exists (#$PR_NUMBER). Skipping details update (ticketinfo.txt is not present)."
+  fi
+else
+  if [ -n "$TITLE" ]; then
+    echo "✨ Creating new Pull Request..."
+    gh pr create --title "$TITLE" --body "$DESC" --assignee "@me" || echo "⚠️ Warning: Failed to create PR."
+    echo "✅ Pull Request successfully created!"
+  else
+    echo "✨ Creating new Pull Request with commit details (--fill)..."
+    gh pr create --fill --assignee "@me" || echo "⚠️ Warning: Failed to create PR."
+    echo "✅ Pull Request successfully created!"
+  fi
+fi
+
+# 8. Monitor GitHub Actions Run (the build/gate check)
+echo "⌛ Waiting a few seconds for GitHub Actions to register the push..."
+sleep 5
+
+echo "🔍 Fetching the latest GitHub Actions workflow run for branch '$BRANCH'..."
+RUN_INFO=$(gh run list --branch "$BRANCH" --limit 1 --json databaseId,status,name --jq '.[0]' 2>/dev/null || echo "")
+if [ -n "$RUN_INFO" ] && [ "$RUN_INFO" != "null" ] && [ "$RUN_INFO" != "" ]; then
+  RUN_ID=$(echo "$RUN_INFO" | jq -r '.databaseId')
+  RUN_NAME=$(echo "$RUN_INFO" | jq -r '.name')
+  RUN_STATUS=$(echo "$RUN_INFO" | jq -r '.status')
+  
+  echo "👀 Monitoring workflow: '$RUN_NAME' (ID: $RUN_ID, Status: $RUN_STATUS)"
+  
+  # gh run watch streams progress to the console
+  if gh run watch "$RUN_ID"; then
+    echo "🎉 GitHub Actions Build Passed successfully!"
+  else
+    echo "❌ GitHub Actions Build Failed!"
+    echo "👉 Please fix the compilation/testing errors, then run push-pr again to re-push and synchronize."
+  fi
+else
+  echo "ℹ️ No active workflow runs found to monitor for branch '$BRANCH'."
+fi
+

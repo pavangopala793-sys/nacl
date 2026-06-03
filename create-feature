@@ -1,0 +1,143 @@
+#!/bin/bash
+set -euo pipefail
+TICKET=$1
+if [ -z "$TICKET" ]; then
+  # Try to extract from the command name itself if called via a symlink
+  CMD_NAME=$(basename "$0")
+  if [[ "$CMD_NAME" =~ create-feature-([0-9]+) ]]; then
+    TICKET="${BASH_REMATCH[1]}"
+  else
+    echo "Usage: create-feature [ticket_number]  or  create-feature-[ticket_number]"
+    exit 1
+  fi
+fi
+
+GRAVITAN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+echo "📂 Navigating to Gravitan folder: $GRAVITAN_DIR..."
+cd "$GRAVITAN_DIR" || { echo "Error: Could not navigate to $GRAVITAN_DIR"; exit 1; }
+
+echo "================================================================================"
+echo "🛡️  VERIFYING ENTERPRISE QUALITY GATE / CODE QUALITY & SAFETY VERIFICATION..."
+echo "================================================================================"
+
+echo "👉 Running cargo fmt --check..."
+if ! cargo fmt --check; then
+  echo "❌ Enterprise Quality Gate Failure: cargo fmt check failed!"
+  echo "Please run 'cargo fmt --all' to fix formatting errors before starting work."
+  exit 1
+fi
+
+echo "👉 Running cargo clippy..."
+if ! cargo clippy --workspace --all-targets -- -D warnings; then
+  echo "❌ Enterprise Quality Gate Failure: cargo clippy warnings or errors found!"
+  exit 1
+fi
+
+echo "👉 Running cargo test..."
+if ! cargo test --workspace; then
+  echo "❌ Enterprise Quality Gate Failure: workspace tests failed!"
+  exit 1
+fi
+
+echo "✅ Enterprise Quality Gate Passed! Codebase is compiling, warning-free, and healthy."
+echo "================================================================================"
+
+echo "🛡️  Checking for a clean working tree to prevent overwriting local state..."
+if [ -n "$(git status --porcelain)" ]; then
+  echo "❌ Error: You have uncommitted changes or untracked files in your working directory!"
+  echo "Please commit, stash, or discard your changes before running create-feature."
+  exit 1
+fi
+
+echo "🔄 Checking out main and pulling latest changes..."
+git checkout main || { echo "Error: Failed to checkout main"; exit 1; }
+git pull origin main || { echo "Error: Failed to pull origin main"; exit 1; }
+
+BRANCH="feature/ticket-$TICKET"
+echo "🚀 Creating and switching to new feature branch $BRANCH..."
+git checkout "$BRANCH" 2>/dev/null || git checkout -b "$BRANCH" || { echo "Error: Failed to switch to branch $BRANCH"; exit 1; }
+
+echo "🔄 Fetching ticket details and generating ticketinfo.txt..."
+export TICKET_NUM="$TICKET"
+node - <<EOF
+const fs = require('fs');
+
+function fetchDocText() {
+  return new Promise((resolve, reject) => {
+    try {
+      const { execSync } = require('child_process');
+      execSync('node /home/pavan/docs-script/dump_tickets_tabs.js');
+      const data = fs.readFileSync('/home/pavan/Documents/gravitan/ticket_doc.txt', 'utf8');
+      resolve(data);
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+function parseTicket(docText, ticketNum) {
+  const paddedNum = String(ticketNum).padStart(3, '0');
+  const ticketIdGrav = \`GRAV-\${paddedNum}\`;
+  const ticketIdNac = \`NAC-\${paddedNum}\`;
+  
+  const lines = docText.split('\n');
+  let title = \`Ticket \${ticketNum}: Automated Payload\`;
+  let descriptionLines = [];
+  let foundTicket = false;
+  let collectingDesc = false;
+  
+  for (let line of lines) {
+    const cleanLine = line.replace(/^\uFEFF/, '').trim();
+    
+    if (cleanLine.startsWith(\`\${ticketIdGrav} ·\`) || cleanLine.startsWith(\`\${ticketIdNac} ·\`)) {
+      title = cleanLine;
+      foundTicket = true;
+      continue;
+    }
+    
+    if (foundTicket && (cleanLine.match(/^GRAV-\d{3}$/) || cleanLine.match(/^NAC-\d{3}$/))) {
+      break;
+    }
+    
+    if (foundTicket) {
+      if (cleanLine.includes('1. Objective & Problem Statement') || cleanLine.includes('1. Problem Statement')) {
+        collectingDesc = true;
+        continue;
+      }
+      
+      if (collectingDesc) {
+        if (cleanLine.includes('2. Technical') || cleanLine.includes('2. Cryptographic') || cleanLine.match(/^\d\./)) {
+          collectingDesc = false;
+          break;
+        }
+        descriptionLines.push(cleanLine);
+      }
+    }
+  }
+  
+  const description = descriptionLines.join('\n').trim();
+  return { title, description };
+}
+
+async function run() {
+  const ticketNum = parseInt(process.env.TICKET_NUM, 10);
+  try {
+    const docText = await fetchDocText();
+    const info = parseTicket(docText, ticketNum);
+    
+    const content = \`Title: \${info.title}\nDescription: \${info.description}\n\`;
+    fs.writeFileSync('ticketinfo.txt', content);
+    console.log('✅ ticketinfo.txt generated successfully!');
+  } catch (err) {
+    console.error('❌ Failed to fetch and write ticket info:', err.message);
+    process.exit(1);
+  }
+}
+
+run();
+EOF
+
+# Note: ticketinfo.txt is generated but explicitly NOT committed to protect IP.
+# It will remain local so ./push-pr can read it later.
+
+echo "✅ Branch $BRANCH created successfully! Ready to write code."
