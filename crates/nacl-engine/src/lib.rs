@@ -225,7 +225,7 @@ impl LineageOrchestrator for LineageLedger {
                                 "Invalid emergency tag boundaries".into(),
                             )
                         })?;
-                        remainder.find('"').map_or(None, |end_quote| {
+                        remainder.find('"').and_then(|end_quote| {
                             let ticket_id = remainder[..end_quote].to_string();
                             Some(EmergencyBypassMetadata {
                                 outage_ticket_id: ticket_id,
