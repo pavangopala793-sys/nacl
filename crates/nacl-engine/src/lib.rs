@@ -271,8 +271,11 @@ impl<S: StorageAbstraction> NaclEngine<S> {
     #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
     pub fn plan(&self, source_code: &str) -> Result<ExecutionPlan, crate::error::LedgerError> {
         let tokenizer = crate::compiler::tokenizer::Tokenizer::new(source_code);
-        let mut parser = crate::compiler::parser::Parser::new(tokenizer, 100).map_err(|e| crate::error::LedgerError::Governance(e.to_string()))?;
-        let root = parser.parse_schema().map_err(|e| crate::error::LedgerError::Governance(format!("Parse error: {:?}", e)))?;
+        let mut parser = crate::compiler::parser::Parser::new(tokenizer, 100)
+            .map_err(|e| crate::error::LedgerError::Governance(e.to_string()))?;
+        let root = parser
+            .parse_schema()
+            .map_err(|e| crate::error::LedgerError::Governance(format!("Parse error: {:?}", e)))?;
         let parse_result = parser.finish(vec![]);
 
         let mut plan = ExecutionPlan::new();

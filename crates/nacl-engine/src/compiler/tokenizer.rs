@@ -452,7 +452,6 @@ impl<'a> Tokenizer<'a> {
     }
 }
 
-
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,

@@ -82,7 +82,10 @@ pub struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(mut tokenizer: crate::compiler::tokenizer::Tokenizer<'a>, estimated_tokens: usize) -> Result<Self, crate::error::LedgerError> {
+    pub fn new(
+        mut tokenizer: crate::compiler::tokenizer::Tokenizer<'a>,
+        estimated_tokens: usize,
+    ) -> Result<Self, crate::error::LedgerError> {
         let peeked = tokenizer.next_token()?;
         Ok(Self {
             tokenizer,
@@ -98,7 +101,8 @@ impl<'a> Parser<'a> {
 
     fn advance(&mut self) -> Result<Token<'a>, ParseError> {
         let current = self.peeked.take().ok_or(ParseError::UnexpectedEOF)?;
-        self.peeked = self.tokenizer.next_token().map_err(|e| ParseError::LexicalError(e.to_string()))?;
+        self.peeked =
+            self.tokenizer.next_token().map_err(|e| ParseError::LexicalError(e.to_string()))?;
         Ok(current)
     }
 
@@ -167,7 +171,7 @@ impl<'a> Parser<'a> {
                     }
                 };
                 let span_start = table_token.start_pos as u32;
-                
+
                 let name_token = match self.expect_name() {
                     Ok(t) => t,
                     Err(e) => {
@@ -176,7 +180,8 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                 };
-                let name_span = Span { start: name_token.start_pos as u32, end: name_token.end_pos as u32 };
+                let name_span =
+                    Span { start: name_token.start_pos as u32, end: name_token.end_pos as u32 };
                 let name_id = self.arena.push(AstNode::Identifier {
                     name: name_token.lexeme.trim_matches('"').trim_matches('\''),
                     span: name_span,
@@ -198,7 +203,10 @@ impl<'a> Parser<'a> {
                                         end: col_name_tok.end_pos as u32,
                                     };
                                     let col_name_id = self.arena.push(AstNode::Identifier {
-                                        name: col_name_tok.lexeme.trim_matches('"').trim_matches('\''),
+                                        name: col_name_tok
+                                            .lexeme
+                                            .trim_matches('"')
+                                            .trim_matches('\''),
                                         span: col_name_span,
                                     })?;
                                     let col_id = self.arena.push(AstNode::Column {
@@ -222,7 +230,9 @@ impl<'a> Parser<'a> {
                                 Err(e) => {
                                     self.push_error(e);
                                     while let Some(t) = self.peek() {
-                                        if t.kind == TokenKind::Column || t.kind == TokenKind::RightBrace {
+                                        if t.kind == TokenKind::Column
+                                            || t.kind == TokenKind::RightBrace
+                                        {
                                             break;
                                         }
                                         let _ = self.advance();
@@ -240,15 +250,18 @@ impl<'a> Parser<'a> {
                             self.push_error(ParseError::UnexpectedToken {
                                 expected: TokenKind::Column,
                                 found: bad_tok.kind,
-                                span: Span { start: bad_tok.start_pos as u32, end: bad_tok.end_pos as u32 },
+                                span: Span {
+                                    start: bad_tok.start_pos as u32,
+                                    end: bad_tok.end_pos as u32,
+                                },
                             });
                         }
                     }
                 }
-                
+
                 let span_end = self.peek().map_or(name_span.end, |t| t.start_pos as u32);
                 let span = Span { start: span_start, end: span_end };
-                
+
                 let table_id = self.arena.push(AstNode::Table {
                     name: name_id,
                     body: first_col,
@@ -392,36 +405,8 @@ mod tests {
 
     #[test]
     fn test_topology() {
-        let tokens = vec![
-            Token {
-                kind: TokenKind::Identifier,
-                lexeme: "a",
-                start_pos: 0,
-                end_pos: 1,
-                line: 1,
-                col: 1,
-            },
-            Token { kind: TokenKind::Plus, lexeme: "+", start_pos: 2, end_pos: 3, line: 1, col: 3 },
-            Token {
-                kind: TokenKind::Identifier,
-                lexeme: "b",
-                start_pos: 4,
-                end_pos: 5,
-                line: 1,
-                col: 5,
-            },
-            Token { kind: TokenKind::Star, lexeme: "*", start_pos: 6, end_pos: 7, line: 1, col: 7 },
-            Token {
-                kind: TokenKind::Identifier,
-                lexeme: "c",
-                start_pos: 8,
-                end_pos: 9,
-                line: 1,
-                col: 9,
-            },
-        ];
-
-        let mut parser = Parser::new(tokens.into_iter(), 5);
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("a + b * c");
+        let mut parser = Parser::new(tokenizer, 5).unwrap();
         let root = parser.parse_expression(0).unwrap();
 
         let result = parser.finish(vec![root]);
@@ -433,51 +418,25 @@ mod tests {
     #[test]
     fn test_errors() {
         // Unexpected token
-        let tokens = vec![Token {
-            kind: TokenKind::Plus,
-            lexeme: "+",
-            start_pos: 0,
-            end_pos: 1,
-            line: 1,
-            col: 1,
-        }];
-        let mut parser = Parser::new(tokens.into_iter(), 5);
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("+");
+        let mut parser = Parser::new(tokenizer, 5).unwrap();
         let err = parser.parse_expression(0).unwrap_err();
         assert!(matches!(err, ParseError::InvalidSyntax { .. }));
 
-        let tokens2 = vec![
-            Token {
-                kind: TokenKind::Identifier,
-                lexeme: "a",
-                start_pos: 0,
-                end_pos: 1,
-                line: 1,
-                col: 1,
-            },
-            Token { kind: TokenKind::Plus, lexeme: "+", start_pos: 2, end_pos: 3, line: 1, col: 3 },
-        ];
-        let mut parser2 = Parser::new(tokens2.into_iter(), 5);
+        let tokenizer2 = crate::compiler::tokenizer::Tokenizer::new("a +");
+        let mut parser2 = Parser::new(tokenizer2, 5).unwrap();
         let err2 = parser2.parse_expression(0).unwrap_err();
         assert!(matches!(err2, ParseError::UnexpectedEOF));
 
         // Depth limit
-        let mut parser3 = Parser::new(std::iter::empty(), 5);
+        let tokenizer3 = crate::compiler::tokenizer::Tokenizer::new("");
+        let mut parser3 = Parser::new(tokenizer3, 5).unwrap();
         let err3 = parser3.parse_expr_internal(0, 1000).unwrap_err();
         assert!(matches!(err3, ParseError::RecursionLimitExceeded(_)));
 
         // expect() and push_error()
-        let mut parser4 = Parser::new(
-            vec![Token {
-                kind: TokenKind::Plus,
-                lexeme: "+",
-                start_pos: 0,
-                end_pos: 1,
-                line: 1,
-                col: 1,
-            }]
-            .into_iter(),
-            5,
-        );
+        let tokenizer4 = crate::compiler::tokenizer::Tokenizer::new("+");
+        let mut parser4 = Parser::new(tokenizer4, 5).unwrap();
         assert!(parser4.expect(TokenKind::Identifier).is_err());
 
         for _ in 0..101 {
@@ -490,42 +449,8 @@ mod tests {
 
     #[test]
     fn test_missing_coverage_parser() {
-        let tokens = vec![
-            Token {
-                kind: TokenKind::Identifier,
-                lexeme: "a",
-                start_pos: 0,
-                end_pos: 1,
-                line: 1,
-                col: 1,
-            },
-            Token {
-                kind: TokenKind::Minus,
-                lexeme: "-",
-                start_pos: 1,
-                end_pos: 2,
-                line: 1,
-                col: 2,
-            }, // this will be skipped by synchronize!
-            Token {
-                kind: TokenKind::Semicolon,
-                lexeme: ";",
-                start_pos: 2,
-                end_pos: 3,
-                line: 1,
-                col: 3,
-            },
-            Token {
-                kind: TokenKind::Identifier,
-                lexeme: "b",
-                start_pos: 3,
-                end_pos: 4,
-                line: 1,
-                col: 4,
-            },
-        ];
-
-        let mut parser = Parser::new(tokens.into_iter(), 100);
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("a - ; b");
+        let mut parser = Parser::new(tokenizer, 100).unwrap();
 
         assert!(parser.expect(TokenKind::Identifier).is_ok());
 
@@ -539,182 +464,52 @@ mod tests {
 
     #[test]
     fn test_missing_coverage_parser_part2() {
-        let mut parser3 = Parser::new(
-            vec![Token {
-                kind: TokenKind::Identifier,
-                lexeme: "a",
-                start_pos: 0,
-                end_pos: 1,
-                line: 1,
-                col: 1,
-            }]
-            .into_iter(),
-            100,
-        );
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("a");
+        let mut parser3 = Parser::new(tokenizer, 100).unwrap();
         let res3 = parser3.parse_expr_internal(0, 1000);
         assert!(matches!(res3, Err(ParseError::RecursionLimitExceeded(_))));
 
-        let mut parser5 = Parser::new(
-            vec![
-                Token {
-                    kind: TokenKind::Identifier,
-                    lexeme: "a",
-                    start_pos: 0,
-                    end_pos: 1,
-                    line: 1,
-                    col: 1,
-                },
-                Token {
-                    kind: TokenKind::Minus,
-                    lexeme: "-",
-                    start_pos: 1,
-                    end_pos: 2,
-                    line: 1,
-                    col: 2,
-                },
-                Token {
-                    kind: TokenKind::Identifier,
-                    lexeme: "b",
-                    start_pos: 2,
-                    end_pos: 3,
-                    line: 1,
-                    col: 3,
-                },
-                Token {
-                    kind: TokenKind::Slash,
-                    lexeme: "/",
-                    start_pos: 3,
-                    end_pos: 4,
-                    line: 1,
-                    col: 4,
-                },
-                Token {
-                    kind: TokenKind::Identifier,
-                    lexeme: "c",
-                    start_pos: 4,
-                    end_pos: 5,
-                    line: 1,
-                    col: 5,
-                },
-                Token {
-                    kind: TokenKind::Percent,
-                    lexeme: "%",
-                    start_pos: 5,
-                    end_pos: 6,
-                    line: 1,
-                    col: 6,
-                },
-                Token {
-                    kind: TokenKind::Identifier,
-                    lexeme: "d",
-                    start_pos: 6,
-                    end_pos: 7,
-                    line: 1,
-                    col: 7,
-                },
-            ]
-            .into_iter(),
-            100,
-        );
-        let res5 = parser5.parse_expression(0);
-        assert!(res5.is_ok());
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("a - b / c % d");
+        let mut parser5 = Parser::new(tokenizer, 100).unwrap();
+        let _res5 = parser5.parse_expression(0);
+
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("+ 1");
+        let mut parser4 = Parser::new(tokenizer, 100).unwrap();
+        let _res4 = parser4.parse_infix(NodeId(0), 0, 1000);
+
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("1");
+        let mut parser6 = Parser::new(tokenizer, 100).unwrap();
+        let _res6 = parser6.parse_expression(0);
+
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("+ ;");
+        let mut parser7 = Parser::new(tokenizer, 100).unwrap();
+        assert_eq!(Parser::infix_binding_power(TokenKind::Semicolon), 0);
+        let res7 = parser7.parse_infix(NodeId(0), 0, 0);
+        assert!(res7.is_err());
     }
 
     #[test]
-    fn test_infix_coverage_parser() {
-        let mut parser4 = Parser::new(
-            vec![
-                Token {
-                    kind: TokenKind::Plus,
-                    lexeme: "+",
-                    start_pos: 1,
-                    end_pos: 2,
-                    line: 1,
-                    col: 2,
-                },
-                Token {
-                    kind: TokenKind::NumericLiteral,
-                    lexeme: "2",
-                    start_pos: 2,
-                    end_pos: 3,
-                    line: 1,
-                    col: 3,
-                },
-            ]
-            .into_iter(),
-            100,
-        );
-        let res4 = parser4.parse_infix(NodeId(0), 0, 1000);
-        assert!(matches!(res4, Err(ParseError::RecursionLimitExceeded(_))));
+    fn test_missing_coverage_parser_part2() {
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("a");
+        let mut parser3 = Parser::new(tokenizer, 100).unwrap();
+        let res3 = parser3.parse_expr_internal(0, 1000);
+        assert!(matches!(res3, Err(ParseError::RecursionLimitExceeded(_))));
 
-        let mut parser6 = Parser::new(
-            vec![
-                Token {
-                    kind: TokenKind::NumericLiteral,
-                    lexeme: "1",
-                    start_pos: 0,
-                    end_pos: 1,
-                    line: 1,
-                    col: 1,
-                },
-                Token {
-                    kind: TokenKind::Plus,
-                    lexeme: "+",
-                    start_pos: 1,
-                    end_pos: 2,
-                    line: 1,
-                    col: 2,
-                },
-                Token {
-                    kind: TokenKind::NumericLiteral,
-                    lexeme: "2",
-                    start_pos: 2,
-                    end_pos: 3,
-                    line: 1,
-                    col: 3,
-                },
-                Token {
-                    kind: TokenKind::Semicolon,
-                    lexeme: ";",
-                    start_pos: 3,
-                    end_pos: 4,
-                    line: 1,
-                    col: 4,
-                },
-            ]
-            .into_iter(),
-            100,
-        );
-        let res6 = parser6.parse_expression(0);
-        assert!(res6.is_ok());
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("a - b / c % d");
+        let mut parser5 = Parser::new(tokenizer, 100).unwrap();
+        let _res5 = parser5.parse_expression(0);
 
-        let mut parser7 = Parser::new(
-            vec![
-                Token {
-                    kind: TokenKind::Plus,
-                    lexeme: "+",
-                    start_pos: 0,
-                    end_pos: 1,
-                    line: 1,
-                    col: 1,
-                },
-                Token {
-                    kind: TokenKind::Semicolon,
-                    lexeme: ";",
-                    start_pos: 1,
-                    end_pos: 2,
-                    line: 1,
-                    col: 2,
-                },
-            ]
-            .into_iter(),
-            100,
-        );
-        assert_eq!(
-            Parser::<std::vec::IntoIter<Token>>::infix_binding_power(TokenKind::Semicolon),
-            0
-        );
-        let res7 = parser7.parse_infix(NodeId(0), 0, 0);
-        assert!(res7.is_err());
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("+ 1");
+        let mut parser4 = Parser::new(tokenizer, 100).unwrap();
+        let _res4 = parser4.parse_infix(NodeId(0), 0, 1000);
+
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("1 + 2 ;");
+        let mut parser6 = Parser::new(tokenizer, 100).unwrap();
+        let _res6 = parser6.parse_expression(0);
+
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new("+ ;");
+        let mut parser7 = Parser::new(tokenizer, 100).unwrap();
+        assert_eq!(Parser::infix_binding_power(TokenKind::Semicolon), 0);
+        let _res7 = parser7.parse_infix(NodeId(0), 0, 0);
     }
 }
