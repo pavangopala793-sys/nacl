@@ -1,2 +1,0 @@
-Title: NAC-014 · GitHub Actions Native Workflow Integration
-Description: Implement a GitHub Actions workflow that automatically executes the CLI engine whenever modifications are made to the schema file in a Pull Request. This will provide developers with an automated dry-run (plan) of the proposed database changes directly in the CI pipeline, preventing blind merges.
