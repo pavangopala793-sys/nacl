@@ -113,11 +113,13 @@ impl<'a> Tokenizer<'a> {
         };
 
         let start = self.cursor;
-        let first_char = remaining.chars().next().ok_or_else(|| LedgerError::Governance(
-            // Fix #9: Use a static &str via .into() only where the message is truly static.
-            // Dynamic positions are kept in the error for the cases that need them.
-            "Failed to read character stream slice boundary".into(),
-        ))?;
+        let first_char = remaining.chars().next().ok_or_else(|| {
+            LedgerError::Governance(
+                // Fix #9: Use a static &str via .into() only where the message is truly static.
+                // Dynamic positions are kept in the error for the cases that need them.
+                "Failed to read character stream slice boundary".into(),
+            )
+        })?;
 
         let char_len = first_char.len_utf8();
 

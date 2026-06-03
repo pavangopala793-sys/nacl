@@ -205,7 +205,7 @@ impl LineageOrchestrator for LineageLedger {
 
         let (id, parent_hash) = self.epochs.last().map_or_else(
             || (0, "genesis".to_string()),
-            |last| (last.id.saturating_add(1), last.schema_hash.clone())
+            |last| (last.id.saturating_add(1), last.schema_hash.clone()),
         );
 
         let timestamp = std::time::SystemTime::now()
