@@ -19,7 +19,7 @@ EXCLUDED_FILENAMES = {
 }
 
 def cdata(text: str) -> str:
-    return text.replace("]]>", "]]]]><![CDATA[>")
+    return text.replace("]]" + ">", "]]]]" + "><![CDATA[>")
 
 def run(command, timeout=600):
     completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout)

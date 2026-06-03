@@ -67,14 +67,6 @@ const path = require('path');
 function fetchDocText() {
   return new Promise((resolve, reject) => {
     try {
-      const { execSync } = require('child_process');
-      const homeDir = process.env.HOME || process.env.USERPROFILE || '/';
-      const scriptPath = path.join(homeDir, 'docs-script/dump_tickets_tabs.js');
-      if (fs.existsSync(scriptPath)) {
-        execSync(`node ${scriptPath}`);
-      } else {
-        console.warn(`[WARN] External script not found: ${scriptPath}.`);
-      }
       const gravitanDir = process.env.GRAVITAN_DIR || process.cwd();
       const ticketDocPath = path.join(gravitanDir, 'ticket_doc.txt');
       if (fs.existsSync(ticketDocPath)) {

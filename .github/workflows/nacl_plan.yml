@@ -31,4 +31,4 @@ jobs:
           # Security: Never expose real staging secrets to untrusted PR compilations
           DATABASE_URL: "postgres://mock_user:mock_pass@localhost:5432/mock_db"
         run: |
-          cargo run --bin nacl-cli -- plan --headless
+          cargo run --bin nacl-cli -- plan

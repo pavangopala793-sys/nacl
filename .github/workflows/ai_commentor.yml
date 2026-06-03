@@ -160,7 +160,7 @@ jobs:
 
 
           def cdata(text: str) -> str:
-            return text.replace("]]>", "]]]]><![CDATA[>")
+            return text.replace("]]" + ">", "]]]]" + "><![CDATA[>")
 
 
           def command_output(stdout, stderr) -> str:
