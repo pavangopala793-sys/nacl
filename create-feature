@@ -68,15 +68,22 @@ function fetchDocText() {
   return new Promise((resolve, reject) => {
     try {
       const { execSync } = require('child_process');
-      const scriptPath = path.join(process.env.HOME || '/home/pavan', 'docs-script/dump_tickets_tabs.js');
+      const homeDir = process.env.HOME || process.env.USERPROFILE || '/';
+      const scriptPath = path.join(homeDir, 'docs-script/dump_tickets_tabs.js');
       if (fs.existsSync(scriptPath)) {
         execSync(`node ${scriptPath}`);
       } else {
-        console.warn(`[WARN] External script not found: ${scriptPath}. Proceeding with existing ticket_doc.txt`);
+        console.warn(`[WARN] External script not found: ${scriptPath}.`);
       }
-      const gravitanDir = process.env.GRAVITAN_DIR || '/home/pavan/Documents/gravitan';
-      const data = fs.readFileSync(path.join(gravitanDir, 'ticket_doc.txt'), 'utf8');
-      resolve(data);
+      const gravitanDir = process.env.GRAVITAN_DIR || process.cwd();
+      const ticketDocPath = path.join(gravitanDir, 'ticket_doc.txt');
+      if (fs.existsSync(ticketDocPath)) {
+        const data = fs.readFileSync(ticketDocPath, 'utf8');
+        resolve(data);
+      } else {
+        console.warn(`[WARN] ticket_doc.txt not found. Falling back to default description.`);
+        resolve("");
+      }
     } catch (err) {
       reject(err);
     }
