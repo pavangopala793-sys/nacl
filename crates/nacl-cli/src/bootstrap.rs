@@ -319,11 +319,10 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
         if let Some(cols) = tables.get(tbl) {
             for col in cols {
                 let nullability = if col.nullable { "nullable" } else { "not null" };
-                let default_str = if let Some(ref def) = col.default_val {
-                    format!(" default {}", def)
-                } else {
-                    "".to_string()
-                };
+                let default_str = col
+                    .default_val
+                    .as_ref()
+                    .map_or_else(|| "".to_string(), |def| format!(" default {}", def));
                 dsl.push_str(&format!(
                     "    column \"{}\" {}{} {}\n",
                     col.name, col.col_type, default_str, nullability
