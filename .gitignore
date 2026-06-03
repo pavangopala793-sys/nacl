@@ -6,5 +6,6 @@ fuzz/Cargo.lock
 sbom*.json
 get-pip.py
 
-*.txt
+ticketinfo.txt
+uac_logs.txt
 *.log
