@@ -1,7 +1,11 @@
 /target
 fuzz/corpus/
+fuzz/target/
 fuzz/Cargo.lock
 
+*.patch
+*discussion*.txt
+nacl_context.txt
 *.sarif
 sbom*.json
 get-pip.py
