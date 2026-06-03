@@ -269,7 +269,7 @@ impl Default for NaclEngine<StatelessStorage> {
 
 impl<S: StorageAbstraction> NaclEngine<S> {
     #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
-    pub fn plan(&self, source_code: &str) -> Result<ExecutionPlan, String> {
+    pub fn plan(&self, source_code: &str) -> ExecutionPlan {
         let tokens = crate::compiler::tokenizer::Tokenizer::new(source_code);
         let mut tokens_vec = Vec::new();
         let mut t = tokens;
@@ -326,7 +326,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
             i += 1;
         }
 
-        Ok(plan)
+        plan
     }
 }
 #[cfg(test)]
