@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-TICKET=$1
+TICKET="${1:-}"
 if [ -z "$TICKET" ]; then
   # Try to extract from the command name itself if called via a symlink
   CMD_NAME=$(basename "$0")
@@ -59,15 +59,23 @@ git checkout "$BRANCH" 2>/dev/null || git checkout -b "$BRANCH" || { echo "Error
 
 echo "🔄 Fetching ticket details and generating ticketinfo.txt..."
 export TICKET_NUM="$TICKET"
+export GRAVITAN_DIR
 node - <<EOF
 const fs = require('fs');
+const path = require('path');
 
 function fetchDocText() {
   return new Promise((resolve, reject) => {
     try {
       const { execSync } = require('child_process');
-      execSync('node /home/pavan/docs-script/dump_tickets_tabs.js');
-      const data = fs.readFileSync('/home/pavan/Documents/gravitan/ticket_doc.txt', 'utf8');
+      const scriptPath = path.join(process.env.HOME || '/home/pavan', 'docs-script/dump_tickets_tabs.js');
+      if (fs.existsSync(scriptPath)) {
+        execSync(`node ${scriptPath}`);
+      } else {
+        console.warn(`[WARN] External script not found: ${scriptPath}. Proceeding with existing ticket_doc.txt`);
+      }
+      const gravitanDir = process.env.GRAVITAN_DIR || '/home/pavan/Documents/gravitan';
+      const data = fs.readFileSync(path.join(gravitanDir, 'ticket_doc.txt'), 'utf8');
       resolve(data);
     } catch (err) {
       reject(err);
