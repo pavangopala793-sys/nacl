@@ -119,7 +119,7 @@ async fn run_plan() -> Result<(), String> {
     let engine = NaclEngine::default();
 
     // 3. Compute the topological diff (Target State - Current State)
-    match engine.plan(&schema_content).await {
+    match engine.plan(&schema_content) {
         Ok(plan) => {
             println!("\nNacl will perform the following actions:\n");
             // Renders the AST changes (e.g., + CREATE, ~ MODIFY, - DROP)
@@ -160,8 +160,7 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
         .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
 
     let engine = NaclEngine::default();
-    let plan =
-        engine.plan(&schema_content).await.map_err(|e| format!("AST Compilation failed: {e}"))?;
+    let plan = engine.plan(&schema_content).map_err(|e| format!("AST Compilation failed: {e}"))?;
 
     let sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect);
 
