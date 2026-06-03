@@ -301,11 +301,14 @@ impl<'a> Tokenizer<'a> {
             }));
         }
 
-        Err(LedgerError::Governance(format!(
+        let err = LedgerError::Governance(format!(
             "Lexical identification error at {line}:{col} (byte offset {start}): unexpected character {first_char:?}",
             line = self.line,
             col = self.col,
-        )))
+        ));
+        self.cursor += char_len;
+        self.col += char_len;
+        Err(err)
     }
 
     /// Hardened string scanner supporting both double-quoted (`"`) and single-quoted (`'`)
@@ -649,6 +652,11 @@ mod tests {
         let err = res.unwrap_err();
         assert!(matches!(err, LedgerError::Governance(ref msg)
                 if msg.contains("Lexical identification error") && msg.contains('!')));
+
+        // Assert that the cursor was advanced past '!' and we can read the next token
+        let token = tokenizer.next_token().unwrap().unwrap();
+        assert_eq!(token.kind, TokenKind::Identifier);
+        assert_eq!(token.lexeme, "invalid");
     }
 
     #[test]

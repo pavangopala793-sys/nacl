@@ -274,8 +274,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
     pub fn plan(&self, source_code: &str) -> Result<ExecutionPlan, crate::error::LedgerError> {
         let estimated_tokens = source_code.len().max(10) / 5;
         let tokenizer = crate::compiler::tokenizer::Tokenizer::new(source_code);
-        let mut parser = crate::compiler::parser::Parser::new(tokenizer, estimated_tokens)
-            .map_err(|e| crate::error::LedgerError::Governance(format!("Parse error: {e:?}")))?;
+        let mut parser = crate::compiler::parser::Parser::new(tokenizer, estimated_tokens);
         let root = parser
             .parse_schema()
             .map_err(|e| crate::error::LedgerError::Governance(format!("Parse error: {e:?}")))?;
@@ -668,5 +667,15 @@ mod tests {
         let engine = NaclEngine::new(storage);
         let res = engine.plan("table {");
         assert!(res.is_err());
+    }
+    #[test]
+    fn test_nacl_engine_plan_multiple() {
+        let engine = NaclEngine::default();
+        let source = "table users { column id int column name varchar } table posts { column title varchar }";
+        let plan = engine.plan(source).unwrap();
+        let sql = plan.render_diff();
+        assert!(sql.contains("users"));
+        assert!(sql.contains("posts"));
+        assert!(sql.contains("id"));
     }
 }
