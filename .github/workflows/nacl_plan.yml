@@ -1,0 +1,33 @@
+name: NaCl CI - Dry Run Plan
+
+on:
+  pull_request:
+    paths:
+      - 'schema.infra'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Generate Execution Plan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Control
+        uses: actions/checkout@v4
+
+      - name: Initialize Stable Compiler Frame
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Stateful Cargo Optimization Cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Execute NaCl Plan (Headless)
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: |
+          cargo run --bin nacl-cli -- plan --headless
