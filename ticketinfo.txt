@@ -1,4 +1,2 @@
-Title: GRAV-012 Ticket
-Description: The Terminal Interface & Execution CLI (Developer Experience)
-Epic: Phase 4 — Developer Experience (DX)
-Target Module: crates/nacl-cli/Cargo.toml & crates/nacl-cli/src/main.rs
+Title: GRAV-{paddedNum} Ticket
+Description: 
