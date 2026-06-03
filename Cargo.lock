@@ -1086,7 +1086,6 @@ dependencies = [
  "hex",
  "nacl-engine",
  "nacl-sal",
- "serde",
  "serde_json",
  "sha2 0.10.9",
  "sqlparser",
@@ -1119,11 +1118,7 @@ name = "nacl-sal"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "nacl-proto",
- "serde",
- "sqlx",
  "thiserror 2.0.18",
- "tokio",
 ]
 
 [[package]]
