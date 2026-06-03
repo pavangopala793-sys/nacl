@@ -279,30 +279,65 @@ impl<S: StorageAbstraction> NaclEngine<S> {
 
         if let Some(mut current_table) = root {
             while let Some(table_node) = parse_result.arena.get(current_table) {
-                if let crate::compiler::parser::AstNode::Table { name: table_name_id, body, next, .. } = table_node {
+                if let crate::compiler::parser::AstNode::Table {
+                    name: table_name_id,
+                    body,
+                    next,
+                    ..
+                } = table_node
+                {
                     let next_table = *next;
-                    if let Some(crate::compiler::parser::AstNode::Identifier { name: t_name, .. }) = parse_result.arena.get(*table_name_id) {
+                    if let Some(crate::compiler::parser::AstNode::Identifier {
+                        name: t_name, ..
+                    }) = parse_result.arena.get(*table_name_id)
+                    {
                         plan.push(crate::compiler::mutation::SchemaMutation::CreateTable {
                             name: t_name.to_string(),
                         });
                         if let Some(mut current_col) = *body {
                             while let Some(col_node) = parse_result.arena.get(current_col) {
-                                if let crate::compiler::parser::AstNode::Column { name: col_name_id, next: col_next, .. } = col_node {
+                                if let crate::compiler::parser::AstNode::Column {
+                                    name: col_name_id,
+                                    next: col_next,
+                                    ..
+                                } = col_node
+                                {
                                     let next_col = *col_next;
-                                    if let Some(crate::compiler::parser::AstNode::Identifier { name: c_name, .. }) = parse_result.arena.get(*col_name_id) {
-                                        plan.push(crate::compiler::mutation::SchemaMutation::AddColumn {
-                                            table_name: t_name.to_string(),
-                                            column_name: c_name.to_string(),
-                                            data_type: crate::compiler::dialect::ColumnType::String(Some(255)), // Mock type for now
-                                        });
+                                    if let Some(crate::compiler::parser::AstNode::Identifier {
+                                        name: c_name,
+                                        ..
+                                    }) = parse_result.arena.get(*col_name_id)
+                                    {
+                                        plan.push(
+                                            crate::compiler::mutation::SchemaMutation::AddColumn {
+                                                table_name: t_name.to_string(),
+                                                column_name: c_name.to_string(),
+                                                data_type:
+                                                    crate::compiler::dialect::ColumnType::String(
+                                                        Some(255),
+                                                    ), // Mock type for now
+                                            },
+                                        );
                                     }
-                                    if let Some(n) = next_col { current_col = n; } else { break; }
-                                } else { break; }
+                                    if let Some(n) = next_col {
+                                        current_col = n;
+                                    } else {
+                                        break;
+                                    }
+                                } else {
+                                    break;
+                                }
                             }
                         }
                     }
-                    if let Some(n) = next_table { current_table = n; } else { break; }
-                } else { break; }
+                    if let Some(n) = next_table {
+                        current_table = n;
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
             }
         }
 
