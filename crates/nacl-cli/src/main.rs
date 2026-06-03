@@ -132,8 +132,13 @@ async fn run_plan() -> Result<(), String> {
 }
 
 async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
+    // 2. Read schema and generate execution plan (moved up for headless tag extraction)
+    let schema_content = fs::read_to_string("schema.infra")
+        .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
+
     // 0. The Enterprise GitOps Gate (Ticket 13)
     if headless {
+        use colored::Colorize;
         println!("{}", "=> [CI/CD MODE] Enforcing Enterprise GitOps Governance...".yellow());
 
         let ledger_content = fs::read_to_string("schema.lineage.json")
@@ -142,10 +147,34 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
         let ledger: nacl_engine::LineageLedger = serde_json::from_str(&ledger_content)
             .map_err(|e| format!("Agentic Firewall Triggered - Corrupt Ledger: {e}"))?;
 
-        // Assuming validate_engine_state is your unified validation function.
-        // Update this method name to match whatever you named it in Phase 1 (e.g., verify_signature_bundle).
         if let Err(e) = nacl_engine::validate_engine_state(&ledger) {
             return Err(format!("CRITICAL GOVERNANCE FAILURE: {}", e));
+        }
+
+        let bypass_tag =
+            nacl_engine::scheduler::BreakGlassScheduler::extract_bypass_tag(&schema_content);
+
+        // Fetch signatures (mocking environment extraction for now)
+        let raw_sigs = vec![];
+
+        if let Err(e) = nacl_engine::governance::NaclGovernanceGate::verify_signature_bundle(
+            &ledger,
+            schema_content.as_bytes(),
+            raw_sigs,
+            true,
+            bypass_tag,
+        ) {
+            match e {
+                nacl_engine::error::LedgerError::EmergencyBypassTriggered { ticket_id } => {
+                    println!(
+                        "{}",
+                        format!("=> [WARNING] Break-Glass Override Active for: {}", ticket_id)
+                            .red()
+                            .bold()
+                    );
+                }
+                _ => return Err(format!("CRITICAL GOVERNANCE FAILURE: {:?}", e)),
+            }
         }
     }
 
@@ -154,10 +183,6 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     // 1. Establish the bounded connection pool via the Storage Abstraction Layer
     let executor =
         PostgresExecutor::new(&dsn, 10).map_err(|e| format!("Pool Initialization Error: {e}"))?;
-
-    // 2. Read schema and generate execution plan
-    let schema_content = fs::read_to_string("schema.infra")
-        .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
 
     let engine = NaclEngine::default();
     let plan =
@@ -171,6 +196,22 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     // 4. Execute the DAG safely over the network boundary
     match nacl.apply_plan(&sql).await {
         Ok(()) => {
+            if headless {
+                use nacl_engine::LineageOrchestrator;
+                let mut ledger: nacl_engine::LineageLedger = serde_json::from_str(
+                    &fs::read_to_string("schema.lineage.json").unwrap_or_default(),
+                )
+                .map_err(|e| format!("Failed to parse ledger for update: {}", e))?;
+
+                ledger
+                    .commit_epoch(&schema_content, vec![], std::collections::BTreeMap::new(), None)
+                    .map_err(|e| format!("Failed to commit epoch: {:?}", e))?;
+
+                ledger
+                    .save_ledger(std::path::Path::new("schema.lineage.json"))
+                    .map_err(|e| format!("Failed to save ledger: {:?}", e))?;
+            }
+
             println!(
                 "{}",
                 "[✓] Agentic Firewall passed. Migrations executed safely.".green().bold()

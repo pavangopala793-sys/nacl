@@ -5,3 +5,9 @@ fuzz/Cargo.lock
 *.sarif
 sbom*.json
 get-pip.py
+
+# Local AI Workflow files
+create-ticket-workflow.txt
+product-discussion-*.txt
+nacl_context.txt
+ticketinfo.txt

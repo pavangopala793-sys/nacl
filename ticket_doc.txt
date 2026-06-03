@@ -2059,3 +2059,91 @@ You have fully completed the "Single-Player Mode" of this startup.
 
 --- TAB END: GRAV-012 ---
 
+
+
+--- TAB START: NAC-013 ---
+
+NAC-013 · Headless GitOps Gate (The Agentic Firewall block)
+
+Field	Value
+Ticket Type	Security Infrastructure / Core Engine Gate
+Phase / Wave	Phase 4: Enterprise Governance (Bridge to Cloud)
+Complexity Estimate	5 Story Points
+Timeline Horizon	Days 13-14
+Priority	P0 (Required for CI/CD Automation)
+Ownership	Principal Systems Engineer
+Dependencies	GRAV-004 (Multi-Sig Governance Math), GRAV-012 (End-to-End CLI DX)
+
+1. Objective & Problem Statement
+To shift execution from the local terminal to automated headless pipelines, the CLI must support a headless mode (`nacl-cli apply --headless`). This mode must run in CI/CD environments without hanging on interactive prompts (like `[Y/n]`). Most critically, it must act as the Agentic Firewall by wiring the CLI to the governance verifications. 
+
+2. Technical Specification
+A. Headless CLI Flag
+Implement a `--headless` flag in the `clap` argument router for the `apply` and `verify` commands. When active, all interactive prompts must be suppressed. 
+
+B. Governance Gate Integration
+The headless execution path must load the `schema.lineage.json` ledger and pass the commit payload to `verify_signature_bundle()`.
+If the Multi-Sig `SignatureVerification(Commit) >= K` quorum check fails, the process must immediately terminate with a non-zero exit code (`exit(1)`) to halt the deployment pipeline.
+
+C. Break-Glass Emergency Bypass
+Build the `@break_glass_emergency_bypass = "TICKET_ID"` annotation parser. If this tag is present, the strict quorum lock is bypassed to allow hotfixes. However, the engine must inject a 24-hour expiration timer for retroactive signature review into the lineage epoch node.
+
+3. Acceptance Criteria
+Scenario 1: Headless Rejection
+Given a headless CI/CD environment.
+When a data-destructive mutation is applied without sufficient signatures.
+Then the CLI exits with `1` and prints a clear Quorum Violation error.
+
+Scenario 2: Emergency Bypass [PATCHED & IMPLEMENTED]
+Given a commit containing the break-glass annotation.
+When the headless apply is executed.
+Then the mutation is successfully applied and the epoch is marked with the 24-hour expiration metadata.
+
+--- TAB END: NAC-013 ---
+
+
+
+--- TAB START: NAC-014 ---
+
+NAC-014 · GitHub Actions Native Workflow Integration
+
+Field	Value
+Ticket Type	CI/CD Automation / DevOps
+Phase / Wave	Phase 4: Enterprise Governance (Bridge to Cloud)
+Complexity Estimate	3 Story Points
+Timeline Horizon	Day 15
+Priority	P1 (Required for Headless Automation)
+Ownership	SRE / DevOps Engineer
+Dependencies	GRAV-013 (Headless GitOps Gate)
+
+1. Objective & Problem Statement
+With the local CLI operational and the Multi-Sig Governance gate constructed, developers need a way to integrate the `nacl` engine directly into their GitHub Pull Requests. Currently, developers must run `nacl-cli plan` manually to visualize schema diffs.
+This ticket implements a custom GitHub workflow to run the Nacl CLI. It will execute `nacl-cli plan --headless` during Pull Requests, ensuring developers see the exact declarative execution path before merging.
+
+2. Technical Specification
+A. Binary Provisioning & Cache Strategy
+Instead of recompiling `nacl-cli` from Rust source during every PR (which takes several minutes), the Action must:
+- Build it using the rigorous caching mechanism we already have in `uac.yml` (`swatinem/rust-cache`). For MVP, using our existing `cargo build --release` with cache is acceptable.
+
+B. Execution Flow
+- The workflow must trigger `on: pull_request` modifying `schema.infra`.
+- It must execute `nacl-cli plan --dsn $DATABASE_URL --headless` against an ephemeral sandbox or staging database.
+- It must capture the standard output (stdout) of the execution plan.
+
+C. Security Constraints
+- The `DATABASE_URL` must be injected via GitHub Secrets (`${{ secrets.STAGING_DATABASE_URL }}`). The workflow must strictly ban hardcoded credentials.
+- The workflow must run with the lowest privilege boundary (e.g., `permissions: contents: read`).
+
+3. Acceptance Criteria (BDD Specification)
+Scenario 1: Automated Diff Visualization
+Given a developer opens a Pull Request modifying `schema.infra`.
+When the GitHub Actions pipeline runs.
+Then it successfully runs `nacl-cli plan` without hanging on interactive prompts.
+And it outputs the planned schema execution (Green/Red/Yellow diffs) directly to the GitHub Actions terminal log.
+
+Scenario 2: Secure Secret Handling
+Given the GitHub workflow executes.
+When it reads the target environment.
+Then it correctly loads the database connection string exclusively via GitHub Actions encrypted secrets, preventing credential leaks in plaintext logs.
+
+--- TAB END: NAC-014 ---
