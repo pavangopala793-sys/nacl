@@ -818,3 +818,10 @@ mod tests {
         );
     }
 }
+
+impl<'a> Iterator for Tokenizer<'a> {
+    type Item = Token<'a>;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_token().unwrap_or(None)
+    }
+}

@@ -310,7 +310,7 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
     tx.commit().await.map_err(map_sqlx_error)?;
 
     // 6. Mapping Phase: Generate schema.infra DDL content
-    let mut dsl = String::new();
+    let mut dsl = String::with_capacity(table_order.len() * 512);
     writeln!(&mut dsl, "# GRAV-001 Declarative Configuration").map_err(|e| e.to_string())?;
     writeln!(&mut dsl, "# Grammar Version: 1.0.0").map_err(|e| e.to_string())?;
     writeln!(&mut dsl, "# Target State Infrastructure Definitions\n").map_err(|e| e.to_string())?;

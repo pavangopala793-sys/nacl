@@ -19,6 +19,8 @@ pub enum AstNode<'a> {
     Literal { value: &'a str, span: Span },
     Identifier { name: &'a str, span: Span },
     BinaryOp { left: NodeId, operator: u8, right: NodeId, span: Span },
+    Table { name: NodeId, body: Option<NodeId>, next: Option<NodeId>, span: Span },
+    Column { name: NodeId, data_type: NodeId, next: Option<NodeId>, span: Span },
 }
 
 const _: () = assert!(
@@ -44,6 +46,10 @@ impl<'a> AstArena<'a> {
 
     pub fn get(&self, id: NodeId) -> Option<&AstNode<'a>> {
         self.nodes.get(id.0 as usize)
+    }
+
+    pub fn get_mut(&mut self, id: NodeId) -> Option<&mut AstNode<'a>> {
+        self.nodes.get_mut(id.0 as usize)
     }
 }
 
@@ -118,6 +124,55 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
             }
             self.tokens.next();
         }
+    }
+
+    pub fn parse_schema(&mut self) -> Result<Option<NodeId>, ParseError> {
+        let mut first_table = None;
+        let mut last_table = None;
+        
+        while let Some(token) = self.tokens.peek().copied() {
+            if token.kind == TokenKind::Table {
+                let table_token = self.advance()?;
+                let span = Span { start: table_token.start_pos as u32, end: table_token.end_pos as u32 };
+                let name_token = self.expect(TokenKind::StringLiteral).or_else(|_| self.expect(TokenKind::Identifier))?;
+                let name_span = Span { start: name_token.start_pos as u32, end: name_token.end_pos as u32 };
+                let name_id = self.arena.push(AstNode::Identifier { name: name_token.lexeme.trim_matches('"').trim_matches('\''), span: name_span })?;
+                
+                let mut first_col = None;
+                let mut last_col = None;
+                if self.expect(TokenKind::LeftBrace).is_ok() {
+                    while let Some(tok) = self.tokens.peek().copied() {
+                        if tok.kind == TokenKind::RightBrace {
+                            self.advance()?;
+                            break;
+                        } else if tok.kind == TokenKind::Column {
+                            self.advance()?;
+                            if let Ok(col_name_tok) = self.expect(TokenKind::StringLiteral).or_else(|_| self.expect(TokenKind::Identifier)) {
+                                let col_name_span = Span { start: col_name_tok.start_pos as u32, end: col_name_tok.end_pos as u32 };
+                                let col_name_id = self.arena.push(AstNode::Identifier { name: col_name_tok.lexeme.trim_matches('"').trim_matches('\''), span: col_name_span })?;
+                                let col_id = self.arena.push(AstNode::Column { name: col_name_id, data_type: NodeId(0), next: None, span: col_name_span })?;
+                                if first_col.is_none() { first_col = Some(col_id); }
+                                if let Some(last_id) = last_col {
+                                    if let Some(AstNode::Column { next, .. }) = self.arena.get_mut(last_id) { *next = Some(col_id); }
+                                }
+                                last_col = Some(col_id);
+                            }
+                        } else {
+                            self.advance()?;
+                        }
+                    }
+                }
+                let table_id = self.arena.push(AstNode::Table { name: name_id, body: first_col, next: None, span })?;
+                if first_table.is_none() { first_table = Some(table_id); }
+                if let Some(last_id) = last_table {
+                    if let Some(AstNode::Table { next, .. }) = self.arena.get_mut(last_id) { *next = Some(table_id); }
+                }
+                last_table = Some(table_id);
+            } else {
+                self.advance()?;
+            }
+        }
+        Ok(first_table)
     }
 
     pub fn finish(self, root_nodes: Vec<NodeId>) -> ParseResult<'a> {
@@ -200,14 +255,18 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
         let right_span = match right_node {
             AstNode::Literal { span, .. }
             | AstNode::Identifier { span, .. }
-            | AstNode::BinaryOp { span, .. } => *span,
+            | AstNode::BinaryOp { span, .. }
+            | AstNode::Table { span, .. }
+            | AstNode::Column { span, .. } => *span,
         };
 
         let left_node = self.arena.get(left).ok_or(ParseError::UnexpectedEOF)?;
         let left_span = match left_node {
             AstNode::Literal { span, .. }
             | AstNode::Identifier { span, .. }
-            | AstNode::BinaryOp { span, .. } => *span,
+            | AstNode::BinaryOp { span, .. }
+            | AstNode::Table { span, .. }
+            | AstNode::Column { span, .. } => *span,
         };
 
         let span = Span { start: left_span.start, end: right_span.end };

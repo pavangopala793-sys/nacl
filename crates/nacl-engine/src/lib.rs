@@ -270,60 +270,40 @@ impl Default for NaclEngine<StatelessStorage> {
 impl<S: StorageAbstraction> NaclEngine<S> {
     #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
     pub fn plan(&self, source_code: &str) -> ExecutionPlan {
-        let tokens = crate::compiler::tokenizer::Tokenizer::new(source_code);
-        let mut tokens_vec = Vec::new();
-        let mut t = tokens;
-        while let Ok(Some(token)) = t.next_token() {
-            tokens_vec.push(token);
-        }
-        let mut parser = crate::compiler::parser::Parser::new(tokens_vec.clone().into_iter(), 100);
-        let root = parser.parse_expression(0).unwrap_or(crate::compiler::parser::NodeId(0));
-        let _res = parser.finish(vec![root]);
+        let tokenizer = crate::compiler::tokenizer::Tokenizer::new(source_code);
+        let mut parser = crate::compiler::parser::Parser::new(tokenizer, 100);
+        let root = parser.parse_schema().unwrap_or(None);
+        let parse_result = parser.finish(vec![]);
 
         let mut plan = ExecutionPlan::new();
 
-        // Basic AST mapping: iterate tokens to find table and column definitions
-        let mut current_table: Option<String> = None;
-        let mut i = 0;
-        while i < tokens_vec.len() {
-            let kind = tokens_vec[i].kind;
-
-            if kind == crate::compiler::tokenizer::TokenKind::Table {
-                if i + 1 < tokens_vec.len() {
-                    let next_kind = tokens_vec[i + 1].kind;
-                    if next_kind == crate::compiler::tokenizer::TokenKind::StringLiteral
-                        || next_kind == crate::compiler::tokenizer::TokenKind::Identifier
-                    {
-                        let table_name =
-                            tokens_vec[i + 1].lexeme.trim_matches('"').trim_matches('\'');
+        if let Some(mut current_table) = root {
+            while let Some(table_node) = parse_result.arena.get(current_table) {
+                if let crate::compiler::parser::AstNode::Table { name: table_name_id, body, next, .. } = table_node {
+                    let next_table = *next;
+                    if let Some(crate::compiler::parser::AstNode::Identifier { name: t_name, .. }) = parse_result.arena.get(*table_name_id) {
                         plan.push(crate::compiler::mutation::SchemaMutation::CreateTable {
-                            name: table_name.to_string(),
+                            name: t_name.to_string(),
                         });
-                        current_table = Some(table_name.to_string());
-                    }
-                }
-            } else if kind == crate::compiler::tokenizer::TokenKind::Column {
-                if let Some(ref tbl) = current_table {
-                    if i + 1 < tokens_vec.len() {
-                        let next_kind = tokens_vec[i + 1].kind;
-                        if next_kind == crate::compiler::tokenizer::TokenKind::StringLiteral
-                            || next_kind == crate::compiler::tokenizer::TokenKind::Identifier
-                        {
-                            let col_name =
-                                tokens_vec[i + 1].lexeme.trim_matches('"').trim_matches('\'');
-                            plan.push(crate::compiler::mutation::SchemaMutation::AddColumn {
-                                table_name: tbl.clone(),
-                                column_name: col_name.to_string(),
-                                data_type: crate::compiler::dialect::ColumnType::String(Some(255)), // Mock type for now
-                            });
+                        if let Some(mut current_col) = *body {
+                            while let Some(col_node) = parse_result.arena.get(current_col) {
+                                if let crate::compiler::parser::AstNode::Column { name: col_name_id, next: col_next, .. } = col_node {
+                                    let next_col = *col_next;
+                                    if let Some(crate::compiler::parser::AstNode::Identifier { name: c_name, .. }) = parse_result.arena.get(*col_name_id) {
+                                        plan.push(crate::compiler::mutation::SchemaMutation::AddColumn {
+                                            table_name: t_name.to_string(),
+                                            column_name: c_name.to_string(),
+                                            data_type: crate::compiler::dialect::ColumnType::String(Some(255)), // Mock type for now
+                                        });
+                                    }
+                                    if let Some(n) = next_col { current_col = n; } else { break; }
+                                } else { break; }
+                            }
                         }
                     }
-                }
-            } else if kind == crate::compiler::tokenizer::TokenKind::RightBrace {
-                current_table = None;
+                    if let Some(n) = next_table { current_table = n; } else { break; }
+                } else { break; }
             }
-
-            i += 1;
         }
 
         plan
