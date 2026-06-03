@@ -105,6 +105,22 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
         }
     }
 
+    fn expect_name(&mut self) -> Result<Token<'a>, ParseError> {
+        let peeked = self.tokens.peek().map(|t| t.kind);
+        match peeked {
+            Some(TokenKind::StringLiteral) | Some(TokenKind::Identifier) => self.advance(),
+            Some(found) => {
+                let token = self.advance()?;
+                Err(ParseError::UnexpectedToken {
+                    expected: TokenKind::Identifier,
+                    found,
+                    span: Span { start: token.start_pos as u32, end: token.end_pos as u32 },
+                })
+            }
+            None => Err(ParseError::UnexpectedEOF),
+        }
+    }
+
     pub fn push_error(&mut self, error: ParseError) -> bool {
         if self.errors.len() >= MAX_ERRORS {
             if self.errors.len() == MAX_ERRORS {
@@ -135,9 +151,7 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
                 let table_token = self.advance()?;
                 let span =
                     Span { start: table_token.start_pos as u32, end: table_token.end_pos as u32 };
-                let name_token = self
-                    .expect(TokenKind::StringLiteral)
-                    .or_else(|_| self.expect(TokenKind::Identifier))?;
+                let name_token = self.expect_name()?;
                 let name_span =
                     Span { start: name_token.start_pos as u32, end: name_token.end_pos as u32 };
                 let name_id = self.arena.push(AstNode::Identifier {
@@ -149,15 +163,11 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
                 let mut last_col = None;
                 if self.expect(TokenKind::LeftBrace).is_ok() {
                     while let Some(tok) = self.tokens.peek().copied() {
+                        self.advance()?;
                         if tok.kind == TokenKind::RightBrace {
-                            self.advance()?;
                             break;
                         } else if tok.kind == TokenKind::Column {
-                            self.advance()?;
-                            if let Ok(col_name_tok) = self
-                                .expect(TokenKind::StringLiteral)
-                                .or_else(|_| self.expect(TokenKind::Identifier))
-                            {
+                            if let Ok(col_name_tok) = self.expect_name() {
                                 let col_name_span = Span {
                                     start: col_name_tok.start_pos as u32,
                                     end: col_name_tok.end_pos as u32,
@@ -184,8 +194,6 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
                                 }
                                 last_col = Some(col_id);
                             }
-                        } else {
-                            self.advance()?;
                         }
                     }
                 }

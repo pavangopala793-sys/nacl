@@ -268,11 +268,11 @@ impl Default for NaclEngine<StatelessStorage> {
 }
 
 impl<S: StorageAbstraction> NaclEngine<S> {
-    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::panic)]
     pub fn plan(&self, source_code: &str) -> ExecutionPlan {
         let tokenizer = crate::compiler::tokenizer::Tokenizer::new(source_code);
         let mut parser = crate::compiler::parser::Parser::new(tokenizer, 100);
-        let root = parser.parse_schema().unwrap_or(None);
+        let root = parser.parse_schema().unwrap_or_else(|e| panic!("Parse error: {:?}", e));
         let parse_result = parser.finish(vec![]);
 
         let mut plan = ExecutionPlan::new();
@@ -292,7 +292,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
                     }) = parse_result.arena.get(*table_name_id)
                     {
                         plan.push(crate::compiler::mutation::SchemaMutation::CreateTable {
-                            name: t_name.to_string(),
+                            name: (*t_name).to_string(),
                         });
                         if let Some(mut current_col) = *body {
                             while let Some(col_node) = parse_result.arena.get(current_col) {
@@ -310,8 +310,8 @@ impl<S: StorageAbstraction> NaclEngine<S> {
                                     {
                                         plan.push(
                                             crate::compiler::mutation::SchemaMutation::AddColumn {
-                                                table_name: t_name.to_string(),
-                                                column_name: c_name.to_string(),
+                                                table_name: (*t_name).to_string(),
+                                                column_name: (*c_name).to_string(),
                                                 data_type:
                                                     crate::compiler::dialect::ColumnType::String(
                                                         Some(255),

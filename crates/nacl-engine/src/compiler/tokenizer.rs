@@ -452,6 +452,14 @@ impl<'a> Tokenizer<'a> {
     }
 }
 
+impl<'a> Iterator for Tokenizer<'a> {
+    type Item = Token<'a>;
+    #[allow(clippy::panic)]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_token().unwrap_or_else(|e| panic!("Lexer error: {:?}", e))
+    }
+}
+
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,
@@ -816,12 +824,5 @@ mod tests {
         assert!(
             matches!(err, LedgerError::Governance(ref msg) if msg.contains("Unclosed block comment"))
         );
-    }
-}
-
-impl<'a> Iterator for Tokenizer<'a> {
-    type Item = Token<'a>;
-    fn next(&mut self) -> Option<Self::Item> {
-        self.next_token().unwrap_or(None)
     }
 }
