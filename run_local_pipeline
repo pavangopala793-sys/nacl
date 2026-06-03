@@ -12,6 +12,7 @@ if ! command -v cargo-deny &> /dev/null; then cargo install --locked cargo-deny;
 if ! command -v cargo-audit &> /dev/null; then cargo install cargo-audit; fi
 if ! command -v cargo-llvm-cov &> /dev/null; then cargo install cargo-llvm-cov; fi
 if ! command -v cargo-fuzz &> /dev/null; then cargo install cargo-fuzz; fi
+if ! command -v cargo-machete &> /dev/null; then cargo install cargo-machete; fi
 
 # Ensure nightly toolchain is available for fuzzing
 rustup toolchain install nightly
