@@ -311,13 +311,13 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
 
     // 6. Mapping Phase: Generate schema.infra DDL content
     let mut dsl = String::new();
-    let _ = dsl.try_reserve(table_order.len().saturating_mul(512));
+    dsl.try_reserve(table_order.len().saturating_mul(512)).map_err(|e| e.to_string())?;
     writeln!(&mut dsl, "# GRAV-001 Declarative Configuration").map_err(|e| e.to_string())?;
     writeln!(&mut dsl, "# Grammar Version: 1.0.0").map_err(|e| e.to_string())?;
     writeln!(&mut dsl, "# Target State Infrastructure Definitions\n").map_err(|e| e.to_string())?;
 
     for tbl in &table_order {
-        writeln!(&mut dsl, "table \"{}\" {{", tbl).map_err(|e| e.to_string())?;
+        writeln!(&mut dsl, "table \"{}\" {{", tbl.replace('"', "\\\"")).map_err(|e| e.to_string())?;
         if let Some(cols) = tables.get(tbl) {
             for col in cols {
                 let nullability = if col.nullable { "nullable" } else { "not null" };
@@ -325,14 +325,14 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                     writeln!(
                         &mut dsl,
                         "    column \"{}\" {} default {} {}",
-                        col.name, col.col_type, def, nullability
+                        col.name.replace('"', "\\\""), col.col_type, def, nullability
                     )
                     .map_err(|e| e.to_string())?;
                 } else {
                     writeln!(
                         &mut dsl,
                         "    column \"{}\" {} {}",
-                        col.name, col.col_type, nullability
+                        col.name.replace('"', "\\\""), col.col_type, nullability
                     )
                     .map_err(|e| e.to_string())?;
                 }
@@ -347,7 +347,7 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                     let unique_str = if idx.is_unique { " unique" } else { "" };
                     // Parse columns from definition
                     let cols_list = parse_index_columns(&idx.definition);
-                    writeln!(&mut dsl, "    index \"{}\" ({}){}", idx.name, cols_list, unique_str)
+                    writeln!(&mut dsl, "    index \"{}\" ({}){}", idx.name.replace('"', "\\\""), cols_list, unique_str)
                         .map_err(|e| e.to_string())?;
                 }
             }
@@ -360,7 +360,7 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
                 for fk in fks {
                     // Normalize the FK definition: e.g. "FOREIGN KEY (user_id) REFERENCES users(id)"
                     let clean_def = fk.definition.replace("FOREIGN KEY ", "");
-                    writeln!(&mut dsl, "    foreign_key \"{}\" {}", fk.name, clean_def)
+                    writeln!(&mut dsl, "    foreign_key \"{}\" {}", fk.name.replace('"', "\\\""), clean_def)
                         .map_err(|e| e.to_string())?;
                 }
             }
@@ -371,7 +371,7 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
             if !checks.is_empty() {
                 dsl.push('\n');
                 for check in checks {
-                    writeln!(&mut dsl, "    check \"{}\" {}", check.name, check.definition)
+                    writeln!(&mut dsl, "    check \"{}\" {}", check.name.replace('"', "\\\""), check.definition)
                         .map_err(|e| e.to_string())?;
                 }
             }
@@ -382,8 +382,8 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
 
     for view in &views {
         // Normalize newlines in view definition
-        let clean_def = view.definition.trim().replace('\n', " ");
-        writeln!(&mut dsl, "view \"{}\" {{", view.name).map_err(|e| e.to_string())?;
+        let clean_def = view.definition.trim().replace('\n', " ").replace('"', "\\\"");
+        writeln!(&mut dsl, "view \"{}\" {{", view.name.replace('"', "\\\"")).map_err(|e| e.to_string())?;
         writeln!(&mut dsl, "    query = \"{}\"", clean_def).map_err(|e| e.to_string())?;
         writeln!(&mut dsl, "}}\n").map_err(|e| e.to_string())?;
     }
