@@ -39,15 +39,24 @@ echo "-------------------------------------------"
 cargo build --workspace --all-targets --locked
 
 echo "-------------------------------------------"
+echo " 4.5 Strict Unused Dependency Gate (cargo-machete)"
+echo "-------------------------------------------"
+cargo machete
+
+echo "-------------------------------------------"
 echo " 5. Strict Linting Gate (cargo clippy)     "
 echo "-------------------------------------------"
 cargo clippy --workspace --all-targets --locked -- \
   -D warnings \
+  -D clippy::pedantic \
+  -D clippy::nursery \
   -D clippy::indexing_slicing \
   -D clippy::unwrap_used \
   -D clippy::expect_used \
   -D clippy::panic \
-  -A clippy::needless_return
+  -A clippy::needless_return \
+  -A clippy::missing_errors_doc \
+  -A clippy::must_use_candidate
 
 echo "-------------------------------------------"
 echo " 6. Workspace Test Suite (cargo test)      "

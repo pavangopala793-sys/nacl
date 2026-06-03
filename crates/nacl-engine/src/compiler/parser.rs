@@ -14,7 +14,7 @@ pub struct Span {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NodeId(pub u32);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AstNode<'a> {
     Literal { value: &'a str, span: Span },
     Identifier { name: &'a str, span: Span },
@@ -47,7 +47,7 @@ impl<'a> AstArena<'a> {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum ParseError {
     UnexpectedEOF,
     UnexpectedToken { expected: TokenKind, found: TokenKind, span: Span },
@@ -150,7 +150,7 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
         Ok(left)
     }
 
-    fn infix_binding_power(kind: TokenKind) -> u8 {
+    const fn infix_binding_power(kind: TokenKind) -> u8 {
         match kind {
             TokenKind::Plus | TokenKind::Minus => 10,
             TokenKind::Star | TokenKind::Slash | TokenKind::Percent => 20,

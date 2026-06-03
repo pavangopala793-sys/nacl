@@ -3,6 +3,6 @@
 pub const GRAVITAS_PROTO_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[must_use]
-pub fn version() -> &'static str {
+pub const fn version() -> &'static str {
     GRAVITAS_PROTO_VERSION
 }

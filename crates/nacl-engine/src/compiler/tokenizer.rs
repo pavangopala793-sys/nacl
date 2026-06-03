@@ -70,7 +70,7 @@ pub struct Tokenizer<'a> {
 
 impl<'a> Tokenizer<'a> {
     #[must_use]
-    pub fn new(source: &'a str) -> Self {
+    pub const fn new(source: &'a str) -> Self {
         Self { source, cursor: 0, line: 1, col: 1 }
     }
 

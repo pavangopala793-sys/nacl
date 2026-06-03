@@ -16,7 +16,7 @@ pub struct NaclEngine<S: StorageAbstraction> {
 }
 
 impl<S: StorageAbstraction> NaclEngine<S> {
-    pub fn new(storage: S) -> Self {
+    pub const fn new(storage: S) -> Self {
         Self { storage }
     }
 
@@ -65,13 +65,13 @@ pub struct LineageLedger {
     pub epochs: Vec<Epoch>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct GovernanceConfig {
     pub min_signatures_required: u32,
     pub trusted_admin_public_keys: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Epoch {
     pub id: u64,
     pub timestamp: i64,
@@ -83,7 +83,7 @@ pub struct Epoch {
     pub emergency_bypass: Option<EmergencyBypassMetadata>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct RenameMorphism {
     pub entity_type: String, // "Table" or "Column"
     pub table_context: Option<String>,
@@ -91,7 +91,7 @@ pub struct RenameMorphism {
     pub new_name: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct EmergencyBypassMetadata {
     pub outage_ticket_id: String,
     pub timestamp: i64,
@@ -146,7 +146,7 @@ impl LineageOrchestrator for LineageLedger {
         let mut file = File::open(path).map_err(|e| LedgerError::IoError(e.to_string()))?;
         let mut content = String::new();
         file.read_to_string(&mut content).map_err(|e| LedgerError::IoError(e.to_string()))?;
-        let ledger: LineageLedger = serde_json::from_str(&content)
+        let ledger: Self = serde_json::from_str(&content)
             .map_err(|e| LedgerError::SerializationError(e.to_string()))?;
 
         // Verify chain integrity upon loading
