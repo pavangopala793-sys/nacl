@@ -88,7 +88,7 @@ async fn main() {
         }
         Commands::Bootstrap { dsn, schema } => commands::run_bootstrap_cmd(dsn, schema).await,
 
-        Commands::Plan => run_plan().await,
+        Commands::Plan => run_plan(),
 
         // Pass the headless flag into the execution router
         Commands::Apply { dsn, headless } => run_apply(dsn, headless).await,
@@ -108,7 +108,7 @@ async fn main() {
     }
 }
 
-async fn run_plan() -> Result<(), String> {
+fn run_plan() -> Result<(), String> {
     println!("{}", "=> Compiling Deterministic Execution Plan...".cyan().bold());
 
     // 1. Read the declarative target state
