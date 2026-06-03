@@ -268,11 +268,11 @@ impl Default for NaclEngine<StatelessStorage> {
 }
 
 impl<S: StorageAbstraction> NaclEngine<S> {
-    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects, clippy::panic)]
-    pub fn plan(&self, source_code: &str) -> ExecutionPlan {
+    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+    pub fn plan(&self, source_code: &str) -> Result<ExecutionPlan, crate::error::LedgerError> {
         let tokenizer = crate::compiler::tokenizer::Tokenizer::new(source_code);
-        let mut parser = crate::compiler::parser::Parser::new(tokenizer, 100);
-        let root = parser.parse_schema().unwrap_or_else(|e| panic!("Parse error: {e:?}"));
+        let mut parser = crate::compiler::parser::Parser::new(tokenizer, 100).map_err(|e| crate::error::LedgerError::Governance(e.to_string()))?;
+        let root = parser.parse_schema().map_err(|e| crate::error::LedgerError::Governance(format!("Parse error: {:?}", e)))?;
         let parse_result = parser.finish(vec![]);
 
         let mut plan = ExecutionPlan::new();
@@ -341,7 +341,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
             }
         }
 
-        plan
+        Ok(plan)
     }
 }
 #[cfg(test)]
@@ -641,18 +641,18 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Lexer error")]
-    fn test_plan_panic_on_lexer_error() {
+    fn test_plan_error_on_lexer_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let _ = engine.plan("/* unclosed block");
+        let res = engine.plan("/* unclosed block");
+        assert!(res.is_err());
     }
 
     #[test]
-    #[should_panic(expected = "Parse error")]
-    fn test_plan_panic_on_parse_error() {
+    fn test_plan_error_on_parse_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let _ = engine.plan("table {");
+        let res = engine.plan("table {");
+        assert!(res.is_err());
     }
 }

@@ -452,13 +452,6 @@ impl<'a> Tokenizer<'a> {
     }
 }
 
-impl<'a> Iterator for Tokenizer<'a> {
-    type Item = Token<'a>;
-    #[allow(clippy::panic)]
-    fn next(&mut self) -> Option<Self::Item> {
-        self.next_token().unwrap_or_else(|e| panic!("Lexer error: {e:?}"))
-    }
-}
 
 #[cfg(test)]
 #[allow(

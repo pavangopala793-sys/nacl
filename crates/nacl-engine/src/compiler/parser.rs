@@ -61,6 +61,7 @@ pub enum ParseError {
     RecursionLimitExceeded(Span),
     TooManyErrors,
     ArenaExhausted,
+    LexicalError(String),
 }
 
 #[derive(Debug)]
@@ -73,23 +74,32 @@ pub struct ParseResult<'a> {
 const MAX_PARSE_DEPTH: u16 = 128;
 const MAX_ERRORS: usize = 100;
 
-pub struct Parser<'a, I: Iterator<Item = Token<'a>>> {
-    tokens: std::iter::Peekable<I>,
+pub struct Parser<'a> {
+    tokenizer: crate::compiler::tokenizer::Tokenizer<'a>,
+    peeked: Option<Token<'a>>,
     pub arena: AstArena<'a>,
     pub errors: Vec<ParseError>,
 }
 
-impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
-    pub fn new(tokens: I, estimated_tokens: usize) -> Self {
-        Self {
-            tokens: tokens.peekable(),
+impl<'a> Parser<'a> {
+    pub fn new(mut tokenizer: crate::compiler::tokenizer::Tokenizer<'a>, estimated_tokens: usize) -> Result<Self, crate::error::LedgerError> {
+        let peeked = tokenizer.next_token()?;
+        Ok(Self {
+            tokenizer,
+            peeked,
             arena: AstArena::new(estimated_tokens / 2),
             errors: Vec::new(),
-        }
+        })
+    }
+
+    pub fn peek(&self) -> Option<&Token<'a>> {
+        self.peeked.as_ref()
     }
 
     fn advance(&mut self) -> Result<Token<'a>, ParseError> {
-        self.tokens.next().ok_or(ParseError::UnexpectedEOF)
+        let current = self.peeked.take().ok_or(ParseError::UnexpectedEOF)?;
+        self.peeked = self.tokenizer.next_token().map_err(|e| ParseError::LexicalError(e.to_string()))?;
+        Ok(current)
     }
 
     fn expect(&mut self, expected: TokenKind) -> Result<Token<'a>, ParseError> {
@@ -106,7 +116,7 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
     }
 
     fn expect_name(&mut self) -> Result<Token<'a>, ParseError> {
-        let peeked = self.tokens.peek().map(|t| t.kind);
+        let peeked = self.peek().map(|t| t.kind);
         match peeked {
             Some(TokenKind::StringLiteral | TokenKind::Identifier) => self.advance(),
             Some(found) => {
@@ -133,12 +143,12 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
     }
 
     pub fn synchronize(&mut self) {
-        while let Some(token) = self.tokens.peek() {
+        while let Some(token) = self.peek() {
             if token.kind == TokenKind::Semicolon {
-                self.tokens.next();
+                let _ = self.advance();
                 break;
             }
-            self.tokens.next();
+            let _ = self.advance();
         }
     }
 
@@ -146,14 +156,27 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
         let mut first_table = None;
         let mut last_table = None;
 
-        while let Some(token) = self.tokens.peek().copied() {
+        while let Some(token) = self.peek().copied() {
             if token.kind == TokenKind::Table {
-                let table_token = self.advance()?;
-                let span =
-                    Span { start: table_token.start_pos as u32, end: table_token.end_pos as u32 };
-                let name_token = self.expect_name()?;
-                let name_span =
-                    Span { start: name_token.start_pos as u32, end: name_token.end_pos as u32 };
+                let table_token = match self.advance() {
+                    Ok(t) => t,
+                    Err(e) => {
+                        self.push_error(e);
+                        self.synchronize();
+                        continue;
+                    }
+                };
+                let span_start = table_token.start_pos as u32;
+                
+                let name_token = match self.expect_name() {
+                    Ok(t) => t,
+                    Err(e) => {
+                        self.push_error(e);
+                        self.synchronize();
+                        continue;
+                    }
+                };
+                let name_span = Span { start: name_token.start_pos as u32, end: name_token.end_pos as u32 };
                 let name_id = self.arena.push(AstNode::Identifier {
                     name: name_token.lexeme.trim_matches('"').trim_matches('\''),
                     span: name_span,
@@ -162,41 +185,70 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
                 let mut first_col = None;
                 let mut last_col = None;
                 if self.expect(TokenKind::LeftBrace).is_ok() {
-                    while let Some(tok) = self.tokens.peek().copied() {
-                        self.advance()?;
+                    while let Some(tok) = self.peek().copied() {
                         if tok.kind == TokenKind::RightBrace {
+                            let _ = self.advance();
                             break;
                         } else if tok.kind == TokenKind::Column {
-                            if let Ok(col_name_tok) = self.expect_name() {
-                                let col_name_span = Span {
-                                    start: col_name_tok.start_pos as u32,
-                                    end: col_name_tok.end_pos as u32,
-                                };
-                                let col_name_id = self.arena.push(AstNode::Identifier {
-                                    name: col_name_tok.lexeme.trim_matches('"').trim_matches('\''),
-                                    span: col_name_span,
-                                })?;
-                                let col_id = self.arena.push(AstNode::Column {
-                                    name: col_name_id,
-                                    data_type: NodeId(0),
-                                    next: None,
-                                    span: col_name_span,
-                                })?;
-                                if first_col.is_none() {
-                                    first_col = Some(col_id);
+                            let _ = self.advance();
+                            match self.expect_name() {
+                                Ok(col_name_tok) => {
+                                    let col_name_span = Span {
+                                        start: col_name_tok.start_pos as u32,
+                                        end: col_name_tok.end_pos as u32,
+                                    };
+                                    let col_name_id = self.arena.push(AstNode::Identifier {
+                                        name: col_name_tok.lexeme.trim_matches('"').trim_matches('\''),
+                                        span: col_name_span,
+                                    })?;
+                                    let col_id = self.arena.push(AstNode::Column {
+                                        name: col_name_id,
+                                        data_type: NodeId(0),
+                                        next: None,
+                                        span: col_name_span,
+                                    })?;
+                                    if first_col.is_none() {
+                                        first_col = Some(col_id);
+                                    }
+                                    if let Some(last_id) = last_col {
+                                        if let Some(AstNode::Column { next, .. }) =
+                                            self.arena.get_mut(last_id)
+                                        {
+                                            *next = Some(col_id);
+                                        }
+                                    }
+                                    last_col = Some(col_id);
                                 }
-                                if let Some(last_id) = last_col {
-                                    if let Some(AstNode::Column { next, .. }) =
-                                        self.arena.get_mut(last_id)
-                                    {
-                                        *next = Some(col_id);
+                                Err(e) => {
+                                    self.push_error(e);
+                                    while let Some(t) = self.peek() {
+                                        if t.kind == TokenKind::Column || t.kind == TokenKind::RightBrace {
+                                            break;
+                                        }
+                                        let _ = self.advance();
                                     }
                                 }
-                                last_col = Some(col_id);
                             }
+                        } else {
+                            let bad_tok = match self.advance() {
+                                Ok(t) => t,
+                                Err(e) => {
+                                    self.push_error(e);
+                                    break;
+                                }
+                            };
+                            self.push_error(ParseError::UnexpectedToken {
+                                expected: TokenKind::Column,
+                                found: bad_tok.kind,
+                                span: Span { start: bad_tok.start_pos as u32, end: bad_tok.end_pos as u32 },
+                            });
                         }
                     }
                 }
+                
+                let span_end = self.peek().map_or(name_span.end, |t| t.start_pos as u32);
+                let span = Span { start: span_start, end: span_end };
+                
                 let table_id = self.arena.push(AstNode::Table {
                     name: name_id,
                     body: first_col,
@@ -213,7 +265,20 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
                 }
                 last_table = Some(table_id);
             } else {
-                self.advance()?;
+                let bad_tok = match self.advance() {
+                    Ok(t) => t,
+                    Err(e) => {
+                        self.push_error(e);
+                        self.synchronize();
+                        continue;
+                    }
+                };
+                self.push_error(ParseError::UnexpectedToken {
+                    expected: TokenKind::Table,
+                    found: bad_tok.kind,
+                    span: Span { start: bad_tok.start_pos as u32, end: bad_tok.end_pos as u32 },
+                });
+                self.synchronize();
             }
         }
         Ok(first_table)
@@ -229,7 +294,7 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
 
     fn parse_expr_internal(&mut self, binding_power: u8, depth: u16) -> Result<NodeId, ParseError> {
         if depth > MAX_PARSE_DEPTH {
-            let span = self.tokens.peek().map_or(Span { start: 0, end: 0 }, |t| Span {
+            let span = self.peek().map_or(Span { start: 0, end: 0 }, |t| Span {
                 start: t.start_pos as u32,
                 end: t.end_pos as u32,
             });
@@ -238,7 +303,7 @@ impl<'a, I: Iterator<Item = Token<'a>>> Parser<'a, I> {
 
         let mut left = self.parse_prefix(depth)?;
 
-        while let Some(token) = self.tokens.peek() {
+        while let Some(token) = self.peek() {
             let next_bp = Self::infix_binding_power(token.kind);
             if binding_power >= next_bp {
                 break;
