@@ -8,7 +8,7 @@ on:
       - 'schema.lineage.json'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: nacl-deployment-queue-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 
 # Global security baseline: restrict default token capabilities
@@ -74,11 +74,11 @@ jobs:
           
           # 2. Enforce the 60,000 character hard truncation safety boundary.
           #    Follow up with iconv to purge any invalid dangling UTF-8 bytes.
-          truncate -s 60000 /tmp/raw_stdout.txt || true
-          truncate -s 60000 /tmp/raw_stderr.txt || true
+          head -c 60000 /tmp/raw_stdout.txt > /tmp/clipped_stdout.txt || true
+          head -c 60000 /tmp/raw_stderr.txt > /tmp/clipped_stderr.txt || true
           
-          cat /tmp/raw_stdout.txt | iconv -f utf-8 -t utf-8 -c > /tmp/clean_stdout.txt || true
-          cat /tmp/raw_stderr.txt | iconv -f utf-8 -t utf-8 -c > /tmp/clean_stderr.txt || true
+          cat /tmp/clipped_stdout.txt | iconv -f utf-8 -t utf-8 -c > /tmp/clean_stdout.txt || true
+          cat /tmp/clipped_stderr.txt | iconv -f utf-8 -t utf-8 -c > /tmp/clean_stderr.txt || true
 
           # 3. Sanitize output to prevent markdown injection / log spoofing
           export LC_ALL=C

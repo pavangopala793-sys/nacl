@@ -18,6 +18,7 @@
 
 mod bootstrap;
 pub mod commands;
+pub mod lock;
 pub mod pool;
 
 use clap::{Parser, Subcommand};
@@ -143,6 +144,16 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
         if let Err(e) = nacl_engine::validate_engine_state(&ledger) {
             return Err(format!("CRITICAL GOVERNANCE FAILURE: {}", e));
         }
+
+        let schema_infra = fs::read_to_string("schema.infra")
+            .map_err(|e| format!("Agentic Firewall Triggered - Schema Missing: {e}"))?;
+        use sha2::{Digest, Sha256};
+        let hash = format!("{:x}", Sha256::digest(schema_infra.as_bytes()));
+        if let Some(epoch) = ledger.epochs.last() {
+            if epoch.schema_hash != hash {
+                return Err("CRITICAL GOVERNANCE FAILURE: schema.infra has been modified and does not match the signed ledger schema_hash".to_string());
+            }
+        }
     }
 
     println!("{}", "=> Acquiring execution lock on target database...".cyan().bold());
@@ -150,6 +161,17 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     // 1. Establish the bounded connection pool via the Storage Abstraction Layer
     let executor =
         PostgresExecutor::new(&dsn, 10).map_err(|e| format!("Pool Initialization Error: {e}"))?;
+
+    // 1.5 Acquire Global State Lock
+    let _lock = match lock::acquire_state_lock(executor.get_pool(), 900).await {
+        Ok(lock::LockStatus::Acquired(client_box)) => client_box,
+        Ok(lock::LockStatus::Timeout) => {
+            return Err(
+                "LockAcquisitionTimeout: Target database is heavily locked. Aborting.".to_string()
+            )
+        }
+        Err(e) => return Err(format!("Failed to acquire state lock: {}", e)),
+    };
 
     // 2. Read schema and generate execution plan
     let schema_content = fs::read_to_string("schema.infra")

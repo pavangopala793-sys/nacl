@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use deadpool_postgres::{Config, ManagerConfig, Pool, RecyclingMethod, Runtime};
 use nacl_sal::executor::{DdlExecutor, ExecutorError};
+use postgres_native_tls::MakeTlsConnector;
 use sqlparser::ast::Statement;
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::parser::Parser;
-use tokio_postgres::NoTls;
 
 pub struct PostgresExecutor {
     pool: Pool,
@@ -18,11 +18,25 @@ impl PostgresExecutor {
         cfg.manager = Some(ManagerConfig { recycling_method: RecyclingMethod::Clean });
         cfg.pool = Some(deadpool_postgres::PoolConfig::new(max_pool_size));
 
+        let mut tls_builder = native_tls::TlsConnector::builder();
+
+        if std::env::var("NACL_LOCAL_DEV").is_ok() {
+            tls_builder.danger_accept_invalid_certs(true);
+        }
+
+        let tls_connector = tls_builder.build().map_err(|e| e.to_string())?;
+        let connector = MakeTlsConnector::new(tls_connector);
+
         let pool = cfg
-            .create_pool(Some(Runtime::Tokio1), NoTls)
+            .create_pool(Some(Runtime::Tokio1), connector)
             .map_err(|e| format!("Failed to initialize connection pool: {}", e))?;
 
         Ok(Self { pool })
+    }
+
+    #[must_use]
+    pub const fn get_pool(&self) -> &Pool {
+        &self.pool
     }
 }
 
