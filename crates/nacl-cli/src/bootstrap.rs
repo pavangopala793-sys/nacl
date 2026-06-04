@@ -1,4 +1,3 @@
-use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -317,7 +316,8 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
     // We catch the error if Publications system table doesn't exist or user lacks privileges
     let pub_rows = sqlx::query(pub_query).fetch_all(&mut *tx).await.unwrap_or_default();
 
-    let mut passthroughs: HashMap<String, String> = HashMap::new();
+    let mut passthroughs: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
 
     for row in fdw_rows {
         let fdw_name: String = row.try_get("fdwname").map_err(map_sqlx_error)?;
@@ -453,26 +453,40 @@ pub async fn run_bootstrap(dsn: &str, schema_name: &str) -> Result<(), String> {
     infra_file.write_all(dsl.as_bytes()).map_err(|e| e.to_string())?;
 
     // 7. Cryptographic handshake
-    let mut hasher = Sha256::new();
-    hasher.update(dsl.as_bytes());
-    let hash_hex = hex::encode(hasher.finalize());
+    let hash_hex =
+        <nacl_engine::LineageLedger as nacl_engine::LineageOrchestrator>::hash_schema(&dsl);
 
     // Update/Overwrite schema.lineage.json
-    let epoch = serde_json::json!({
-        "id": 0,
-        "hash": hash_hex,
-        "passthrough": passthroughs
-    });
+    let epoch = nacl_engine::Epoch {
+        id: 0,
+        timestamp: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_secs()
+            .try_into()
+            .unwrap_or(0),
+        parent_hash: "".to_string(),
+        schema_hash: hash_hex,
+        author_metadata: "bootstrap".to_string(),
+        rename_mappings: vec![],
+        passthrough_entities: passthroughs,
+        emergency_bypass: None,
+    };
 
-    let lineage = serde_json::json!({
-        "lineage_version": "1.0",
-        "epochs": [epoch]
-    });
+    let ledger = nacl_engine::LineageLedger {
+        lineage_version: "1.0".to_string(),
+        governance_configuration: nacl_engine::GovernanceConfig {
+            min_signatures_required: 0,
+            trusted_admin_public_keys: vec![],
+        },
+        epochs: vec![epoch],
+    };
 
-    let mut lineage_file = File::create("schema.lineage.json").map_err(|e| e.to_string())?;
-    let lineage_pretty = serde_json::to_string_pretty(&lineage).map_err(|e| e.to_string())?;
-    lineage_file.write_all(lineage_pretty.as_bytes()).map_err(|e| e.to_string())?;
-    lineage_file.write_all(b"\n").map_err(|e| e.to_string())?;
+    <nacl_engine::LineageLedger as nacl_engine::LineageOrchestrator>::save_ledger(
+        &ledger,
+        std::path::Path::new("schema.lineage.json"),
+    )
+    .map_err(|e| e.to_string())?;
 
     Ok(())
 }

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::time::Instant;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,12 +30,12 @@ pub struct BlastRadiusMatrix {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct NaclTelemetryFrame {
-    pub execution_id: String,
+pub struct NaclTelemetryFrame<'a> {
+    pub execution_id: Cow<'a, str>,
     pub timestamp_utc: String,
-    pub nacl_engine_version: String,
-    pub environment: String,
-    pub lineage_epoch_hash: String,
+    pub nacl_engine_version: Cow<'a, str>,
+    pub environment: Cow<'a, str>,
+    pub lineage_epoch_hash: Cow<'a, str>,
     pub compiler_metrics: CompilerSpans,
     pub blast_radius: BlastRadiusMatrix,
 }
@@ -81,11 +82,11 @@ impl TelemetryTracker {
         let total_compilation_us = now.saturating_duration_since(self.start_time).as_micros();
 
         let frame = NaclTelemetryFrame {
-            execution_id: execution_id.to_string(),
+            execution_id: Cow::Borrowed(execution_id),
             timestamp_utc: chrono::Utc::now().to_rfc3339(),
-            nacl_engine_version: version.to_string(),
-            environment: env.to_string(),
-            lineage_epoch_hash: epoch.to_string(),
+            nacl_engine_version: Cow::Borrowed(version),
+            environment: Cow::Borrowed(env),
+            lineage_epoch_hash: Cow::Borrowed(epoch),
             compiler_metrics: CompilerSpans {
                 frontend_parse_us,
                 topological_sort_us,
