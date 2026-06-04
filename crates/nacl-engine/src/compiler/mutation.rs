@@ -4,7 +4,13 @@ use super::dialect::{ColumnType, DialectTranslator};
 
 pub trait DdlCompiler<D: DialectTranslator> {
     #[must_use]
-    fn compile(&self, dialect: &D) -> String;
+    fn compile(&self, dialect: &D) -> String {
+        let mut script = String::new();
+        self.compile_to(dialect, &mut script);
+        script
+    }
+
+    fn compile_to(&self, dialect: &D, buffer: &mut String);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,27 +21,56 @@ pub enum SchemaMutation {
     DropColumn { table_name: String, column_name: String },
 }
 
+impl SchemaMutation {
+    #[must_use]
+    pub fn blast_radius(&self) -> f64 {
+        // Resource Criticality for database resources is Stateful (5.0)
+        let resource_criticality = 5.0;
+
+        let action_severity = match self {
+            Self::CreateTable { .. } | Self::AddColumn { .. } => 1.0, // Create
+            Self::DropTable { .. } | Self::DropColumn { .. } => 5.0,  // Delete
+        };
+
+        action_severity * resource_criticality
+    }
+}
+
 impl<D: DialectTranslator> DdlCompiler<D> for SchemaMutation {
-    fn compile(&self, dialect: &D) -> String {
+    fn compile_to(&self, dialect: &D, buffer: &mut String) {
         match self {
             Self::CreateTable { name } => {
                 let safe_name = dialect.quote_identifier(name);
-                format!("CREATE TABLE {safe_name} ();")
+                buffer.push_str("CREATE TABLE ");
+                buffer.push_str(&safe_name);
+                buffer.push_str(" ();");
             }
             Self::DropTable { name } => {
                 let safe_name = dialect.quote_identifier(name);
-                format!("DROP TABLE {safe_name};")
+                buffer.push_str("DROP TABLE ");
+                buffer.push_str(&safe_name);
+                buffer.push(';');
             }
             Self::AddColumn { table_name, column_name, data_type } => {
                 let safe_table = dialect.quote_identifier(table_name);
                 let safe_column = dialect.quote_identifier(column_name);
                 let translated_type = dialect.translate_type(data_type);
-                format!("ALTER TABLE {safe_table} ADD COLUMN {safe_column} {translated_type};")
+                buffer.push_str("ALTER TABLE ");
+                buffer.push_str(&safe_table);
+                buffer.push_str(" ADD COLUMN ");
+                buffer.push_str(&safe_column);
+                buffer.push(' ');
+                buffer.push_str(&translated_type);
+                buffer.push(';');
             }
             Self::DropColumn { table_name, column_name } => {
                 let safe_table = dialect.quote_identifier(table_name);
                 let safe_column = dialect.quote_identifier(column_name);
-                format!("ALTER TABLE {safe_table} DROP COLUMN {safe_column};")
+                buffer.push_str("ALTER TABLE ");
+                buffer.push_str(&safe_table);
+                buffer.push_str(" DROP COLUMN ");
+                buffer.push_str(&safe_column);
+                buffer.push(';');
             }
         }
     }

@@ -11,18 +11,58 @@ use super::mutation::{DdlCompiler, SchemaMutation};
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ExecutionPlan {
     mutations: Vec<SchemaMutation>,
+    pub telemetry_json: Option<String>,
 }
 
 impl ExecutionPlan {
     /// Initializes an empty execution plan.
     #[must_use]
     pub const fn new() -> Self {
-        Self { mutations: Vec::new() }
+        Self { mutations: Vec::new(), telemetry_json: None }
     }
 
     /// Appends a mutation to the end of the execution sequence.
     pub fn push(&mut self, mutation: SchemaMutation) {
         self.mutations.push(mutation);
+    }
+
+    /// Calculates the total blast radius score of this execution plan
+    #[must_use]
+    pub fn calculate_blast_radius(&self) -> f64 {
+        self.mutations.iter().map(super::mutation::SchemaMutation::blast_radius).sum()
+    }
+
+    /// Returns the number of tables being mutated
+    #[must_use]
+    pub fn created_or_dropped_tables_count(&self) -> usize {
+        self.mutations
+            .iter()
+            .filter(|m| {
+                matches!(m, SchemaMutation::CreateTable { .. } | SchemaMutation::DropTable { .. })
+            })
+            .count()
+    }
+
+    /// Checks if there are heavy rewrites (e.g. data type changes, though currently just mocked as false)
+    #[must_use]
+    pub const fn heavy_rewrites_detected(&self) -> bool {
+        // Mock implementation for heavy rewrites
+        false
+    }
+
+    /// Returns a list of infrastructure exclusive locks (table names)
+    #[must_use]
+    pub fn infrastructure_exclusive_locks(&self) -> std::collections::BTreeSet<&str> {
+        self.mutations
+            .iter()
+            .map(|m| match m {
+                SchemaMutation::CreateTable { name } | SchemaMutation::DropTable { name } => {
+                    name.as_str()
+                }
+                SchemaMutation::AddColumn { table_name, .. }
+                | SchemaMutation::DropColumn { table_name, .. } => table_name.as_str(),
+            })
+            .collect()
     }
 
     /// Compiles the execution plan into a single, transactional SQL string.
@@ -44,7 +84,7 @@ impl ExecutionPlan {
         script.push_str(&dialect.begin_transaction());
 
         for mutation in &self.mutations {
-            script.push_str(&mutation.compile(dialect));
+            mutation.compile_to(dialect, &mut script);
             script.push('\n');
         }
 
@@ -62,7 +102,7 @@ impl ExecutionPlan {
 
         let mut script = String::with_capacity(1024);
         for mutation in &self.mutations {
-            script.push_str(&mutation.compile(dialect));
+            mutation.compile_to(dialect, &mut script);
             script.push('\n');
         }
 
@@ -93,7 +133,9 @@ impl ExecutionPlan {
                 }
             }
         }
-        diff.trim_end().to_string()
+        let len = diff.trim_end().len();
+        diff.truncate(len);
+        diff
     }
 }
 

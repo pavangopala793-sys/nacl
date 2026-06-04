@@ -109,54 +109,23 @@ async fn main() {
     }
 }
 
-fn read_bounded(file: std::fs::File) -> Result<String, String> {
-    use std::io::Read;
-    let capacity =
-        file.metadata().map_or(0, |m| usize::try_from(m.len()).unwrap_or(0)).min(10 * 1024 * 1024);
-    let mut reader = file.take(10 * 1024 * 1024 + 1);
-    let mut content = String::with_capacity(capacity);
-    reader.read_to_string(&mut content).map_err(|e| e.to_string())?;
-    if content.len() > 10 * 1024 * 1024 {
-        return Err("File too large (exceeds 10MB limit)".to_string());
-    }
-    Ok(content)
-}
-
-fn read_bounded_no_symlink(path: &str) -> Result<String, String> {
-    #[cfg(unix)]
-    let file = {
-        use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)
-            .map_err(|e| format!("Failed to open {path} safely: {e}"))?
-    };
-    #[cfg(windows)]
-    let file = {
-        use std::os::windows::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(0x00200000)
-            .open(path)
-            .map_err(|e| format!("Failed to open {path} safely: {e}"))?
-    };
-    #[cfg(not(any(unix, windows)))]
-    let file = { std::fs::File::open(path).map_err(|e| format!("Failed to open {path}: {e}"))? };
-    read_bounded(file).map_err(|e| format!("Failed to read {path}: {e}"))
-}
-
 fn run_plan() -> Result<(), String> {
     println!("{}", "=> Compiling Deterministic Execution Plan...".cyan().bold());
 
     // 1. Read the declarative target state
-    let schema_content = read_bounded_no_symlink("schema.infra")?;
+    let schema_content =
+        nacl_engine::read_bounded_no_symlink(std::path::Path::new("schema.infra"))?;
 
     // 2. Initialize the stateless compiler
     let engine = NaclEngine::default();
 
-    // 3. Compute the topological diff (Target State - Current State)
-    let plan = engine.plan(&schema_content).map_err(|e| e.to_string())?;
+    let plan =
+        engine.plan(&schema_content, "CLI-PLAN", "local", "N/A").map_err(|e| e.to_string())?;
+
+    if let Some(telemetry) = &plan.telemetry_json {
+        eprintln!("{telemetry}");
+    }
+
     println!("\nNacl will perform the following actions:\n");
     // Renders the AST changes (e.g., + CREATE, ~ MODIFY, - DROP)
     println!("{}", plan.render_diff());
@@ -165,16 +134,16 @@ fn run_plan() -> Result<(), String> {
 }
 
 async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
-    let schema_content = read_bounded_no_symlink("schema.infra")?;
+    let schema_content =
+        nacl_engine::read_bounded_no_symlink(std::path::Path::new("schema.infra"))?;
 
     // 0. The Enterprise GitOps Gate (Ticket 13)
     if headless {
         println!("{}", "=> [CI/CD MODE] Enforcing Enterprise GitOps Governance...".yellow());
 
-        let ledger_content = read_bounded_no_symlink("schema.lineage.json")
-            .map_err(|e| format!("Agentic Firewall Triggered - Ledger Missing: {e}"))?;
-
-        let ledger: nacl_engine::LineageLedger = serde_json::from_str(&ledger_content)
+        use nacl_engine::LineageLedger;
+        use nacl_engine::LineageOrchestrator;
+        let ledger = LineageLedger::load_ledger(std::path::Path::new("schema.lineage.json"))
             .map_err(|e| format!("Agentic Firewall Triggered - Corrupt Ledger: {e}"))?;
 
         // Assuming validate_engine_state is your unified validation function.
@@ -183,17 +152,7 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
             return Err(format!("CRITICAL GOVERNANCE FAILURE: {}", e));
         }
 
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        let mut is_first = true;
-        for chunk in schema_content.split("\r\n") {
-            if !is_first {
-                hasher.update(b"\n");
-            }
-            hasher.update(chunk.as_bytes());
-            is_first = false;
-        }
-        let hash = format!("{:x}", hasher.finalize());
+        let hash = LineageLedger::hash_schema(&schema_content);
         let epoch = ledger.epochs.last().ok_or("CRITICAL GOVERNANCE FAILURE: Ledger is empty")?;
         if epoch.schema_hash != hash {
             return Err("CRITICAL GOVERNANCE FAILURE: schema.infra has been modified and does not match the signed ledger schema_hash".to_string());
@@ -220,9 +179,15 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     // 2. Read schema and generate execution plan
 
     let engine = NaclEngine::default();
-    let plan = engine.plan(&schema_content).map_err(|e| e.to_string())?;
+    let plan =
+        engine.plan(&schema_content, "CLI-APPLY", "local", "N/A").map_err(|e| e.to_string())?;
+
+    if let Some(telemetry) = &plan.telemetry_json {
+        eprintln!("{telemetry}");
+    }
 
     let sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect);
+    println!("{}", sql.dimmed());
 
     // 3. Inject the physical executor into the analytical engine
     let nacl = nacl_engine::NaclExecutor::new(Arc::new(executor));

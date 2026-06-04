@@ -32,8 +32,7 @@ use nacl_sal::executor::DdlExecutor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::Read;
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -101,6 +100,7 @@ pub struct EmergencyBypassMetadata {
 pub mod error;
 pub mod governance;
 pub mod scheduler;
+pub mod telemetry;
 pub mod compiler {
     pub mod dialect;
     pub mod graph;
@@ -136,6 +136,49 @@ pub trait LineageOrchestrator {
         passthrough: BTreeMap<String, String>,
         emergency: Option<EmergencyBypassMetadata>,
     ) -> Result<String, LedgerError>;
+
+    /// Hashes the schema content using the same normalization algorithm used for epochs
+    fn hash_schema(content: &str) -> String;
+}
+
+fn read_bounded(file: std::fs::File) -> Result<String, String> {
+    use std::io::Read;
+    let capacity =
+        file.metadata().map_or(0, |m| usize::try_from(m.len()).unwrap_or(0)).min(10 * 1024 * 1024);
+    let mut reader = file.take(10 * 1024 * 1024 + 1);
+    let mut content = String::with_capacity(capacity);
+    reader.read_to_string(&mut content).map_err(|e| e.to_string())?;
+    if content.len() > 10 * 1024 * 1024 {
+        return Err("File too large (exceeds 10MB limit)".to_string());
+    }
+    Ok(content)
+}
+
+pub fn read_bounded_no_symlink(path: &Path) -> Result<String, String> {
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|e| format!("Failed to open {} safely: {}", path.display(), e))?
+    };
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(0x00200000)
+            .open(path)
+            .map_err(|e| format!("Failed to open {} safely: {}", path.display(), e))?
+    };
+    #[cfg(not(any(unix, windows)))]
+    let file = {
+        std::fs::File::open(path)
+            .map_err(|e| format!("Failed to open {}: {}", path.display(), e))?
+    };
+    read_bounded(file).map_err(|e| format!("Failed to read {}: {}", path.display(), e))
 }
 
 impl LineageOrchestrator for LineageLedger {
@@ -143,9 +186,7 @@ impl LineageOrchestrator for LineageLedger {
         if !path.exists() {
             return Err(LedgerError::FileNotFound);
         }
-        let mut file = File::open(path).map_err(|e| LedgerError::IoError(e.to_string()))?;
-        let mut content = String::new();
-        file.read_to_string(&mut content).map_err(|e| LedgerError::IoError(e.to_string()))?;
+        let content = read_bounded_no_symlink(path).map_err(LedgerError::IoError)?;
         let ledger: Self = serde_json::from_str(&content)
             .map_err(|e| LedgerError::SerializationError(e.to_string()))?;
 
@@ -155,13 +196,20 @@ impl LineageOrchestrator for LineageLedger {
     }
 
     fn save_ledger(&self, path: &Path) -> Result<(), LedgerError> {
-        let file = File::create(path).map_err(|e| LedgerError::IoError(e.to_string()))?;
-        let mut writer = std::io::BufWriter::new(file);
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let mut temp_file = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|e| LedgerError::IoError(e.to_string()))?;
+
+        let mut writer = std::io::BufWriter::new(&mut temp_file);
         serde_json::to_writer_pretty(&mut writer, self)
             .map_err(|e| LedgerError::SerializationError(e.to_string()))?;
         std::io::Write::write_all(&mut writer, b"\n")
             .map_err(|e| LedgerError::IoError(e.to_string()))?;
         std::io::Write::flush(&mut writer).map_err(|e| LedgerError::IoError(e.to_string()))?;
+        drop(writer);
+
+        temp_file.as_file().sync_all().map_err(|e| LedgerError::IoError(e.to_string()))?;
+        temp_file.persist(path).map_err(|e| LedgerError::IoError(e.error.to_string()))?;
         Ok(())
     }
 
@@ -192,6 +240,19 @@ impl LineageOrchestrator for LineageLedger {
         Ok(())
     }
 
+    fn hash_schema(content: &str) -> String {
+        let mut hasher = Sha256::new();
+        let mut is_first = true;
+        for chunk in content.split("\r\n") {
+            if !is_first {
+                hasher.update(b"\n");
+            }
+            hasher.update(chunk.as_bytes());
+            is_first = false;
+        }
+        hex::encode(hasher.finalize())
+    }
+
     fn commit_epoch(
         &mut self,
         schema_infra_content: &str,
@@ -201,9 +262,7 @@ impl LineageOrchestrator for LineageLedger {
     ) -> Result<String, LedgerError> {
         self.verify_chain_integrity()?;
 
-        let mut hasher = Sha256::new();
-        hasher.update(schema_infra_content.as_bytes());
-        let schema_hash = hex::encode(hasher.finalize());
+        let schema_hash = Self::hash_schema(schema_infra_content);
 
         let (id, parent_hash) = self.epochs.last().map_or_else(
             || (0, "genesis".to_string()),
@@ -270,8 +329,15 @@ impl Default for NaclEngine<StatelessStorage> {
 }
 
 impl<S: StorageAbstraction> NaclEngine<S> {
-    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
-    pub fn plan(&self, source_code: &str) -> Result<ExecutionPlan, crate::error::LedgerError> {
+    #[allow(clippy::too_many_lines, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+    pub fn plan(
+        &self,
+        source_code: &str,
+        execution_id: &str,
+        environment: &str,
+        lineage_epoch_hash: &str,
+    ) -> Result<ExecutionPlan, crate::error::LedgerError> {
+        let mut telemetry = crate::telemetry::TelemetryTracker::start();
         let estimated_tokens = source_code.len().max(10) / 5;
         let tokenizer = crate::compiler::tokenizer::Tokenizer::new(source_code);
         let mut parser = crate::compiler::parser::Parser::new(tokenizer, estimated_tokens);
@@ -286,6 +352,8 @@ impl<S: StorageAbstraction> NaclEngine<S> {
                 parse_result.errors
             )));
         }
+
+        telemetry.record_frontend_complete();
 
         let mut plan = ExecutionPlan::new();
 
@@ -353,6 +421,33 @@ impl<S: StorageAbstraction> NaclEngine<S> {
             }
         }
 
+        telemetry.record_sort_complete();
+
+        let blast_score = plan.calculate_blast_radius();
+        let risk_level = if blast_score <= 20.0 {
+            crate::telemetry::BlastRadiusLevel::Trivial
+        } else if blast_score <= 100.0 {
+            crate::telemetry::BlastRadiusLevel::Moderate
+        } else if blast_score <= 500.0 {
+            crate::telemetry::BlastRadiusLevel::High
+        } else {
+            crate::telemetry::BlastRadiusLevel::Critical
+        };
+
+        if let Ok(telemetry_json) = telemetry.finalize(
+            execution_id,
+            "1.0.0", // mock version
+            environment,
+            lineage_epoch_hash,
+            risk_level,
+            blast_score,
+            plan.created_or_dropped_tables_count(),
+            plan.heavy_rewrites_detected(),
+            plan.infrastructure_exclusive_locks().into_iter().map(String::from).collect(),
+        ) {
+            plan.telemetry_json = Some(telemetry_json);
+        }
+
         Ok(plan)
     }
 }
@@ -368,6 +463,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use std::fs::File;
     use std::io::Write;
 
     #[test]
@@ -657,7 +753,7 @@ mod tests {
     fn test_plan_error_on_lexer_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("/* unclosed block");
+        let res = engine.plan("/* unclosed block", "test", "test", "test");
         assert!(res.is_err());
     }
 
@@ -665,14 +761,14 @@ mod tests {
     fn test_plan_error_on_parse_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("table {");
+        let res = engine.plan("table {", "test", "test", "test");
         assert!(res.is_err());
     }
     #[test]
     fn test_nacl_engine_plan_multiple() {
         let engine = NaclEngine::default();
         let source = "table users { column id int column name varchar } table posts { column title varchar }";
-        let plan = engine.plan(source).unwrap();
+        let plan = engine.plan(source, "test", "test", "test").unwrap();
         let sql = plan.render_diff();
         assert!(sql.contains("users"));
         assert!(sql.contains("posts"));
