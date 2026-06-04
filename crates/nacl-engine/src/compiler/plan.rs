@@ -17,7 +17,7 @@ pub struct ExecutionPlan {
 impl ExecutionPlan {
     /// Initializes an empty execution plan.
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self { mutations: Vec::new(), telemetry_json: None }
     }
 
