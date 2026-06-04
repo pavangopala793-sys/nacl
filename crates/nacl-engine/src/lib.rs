@@ -203,8 +203,14 @@ impl LineageOrchestrator for LineageLedger {
         self.verify_chain_integrity()?;
 
         let mut hasher = Sha256::new();
-        let normalized = schema_infra_content.replace("\r\n", "\n");
-        hasher.update(normalized.as_bytes());
+        let mut is_first = true;
+        for chunk in schema_infra_content.split("\r\n") {
+            if !is_first {
+                hasher.update(b"\n");
+            }
+            hasher.update(chunk.as_bytes());
+            is_first = false;
+        }
         let schema_hash = hex::encode(hasher.finalize());
 
         let (id, parent_hash) = self.epochs.last().map_or_else(
@@ -388,7 +394,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
             plan.heavy_rewrites_detected(),
             plan.infrastructure_exclusive_locks().into_iter().map(String::from).collect(),
         ) {
-            eprintln!("{telemetry_json}");
+            plan.telemetry_json = Some(telemetry_json);
         }
 
         Ok(plan)

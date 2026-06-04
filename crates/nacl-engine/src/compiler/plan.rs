@@ -11,13 +11,14 @@ use super::mutation::{DdlCompiler, SchemaMutation};
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ExecutionPlan {
     mutations: Vec<SchemaMutation>,
+    pub telemetry_json: Option<String>,
 }
 
 impl ExecutionPlan {
     /// Initializes an empty execution plan.
     #[must_use]
-    pub const fn new() -> Self {
-        Self { mutations: Vec::new() }
+    pub fn new() -> Self {
+        Self { mutations: Vec::new(), telemetry_json: None }
     }
 
     /// Appends a mutation to the end of the execution sequence.
