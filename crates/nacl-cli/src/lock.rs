@@ -34,7 +34,6 @@ pub async fn acquire_state_lock(pool: &Pool, timeout_secs: u64) -> Result<LockSt
 
     println!("Waiting for state lock...");
 
-    // Enforce database-side timeout so queries are canceled if the Rust future times out
     client
         .execute(&format!("SET statement_timeout = '{}ms'", timeout_secs.saturating_mul(1000)), &[])
         .await
@@ -42,14 +41,24 @@ pub async fn acquire_state_lock(pool: &Pool, timeout_secs: u64) -> Result<LockSt
 
     let query_future = client.execute("SELECT pg_advisory_lock($1)", &[&NACL_LOCK_ID]);
 
-    match timeout(Duration::from_secs(timeout_secs), query_future).await {
+    match timeout(Duration::from_secs(timeout_secs.saturating_add(2)), query_future).await {
         Ok(Ok(_)) => {
             println!("🟢 System state lock acquired successfully.");
-            // Reset statement timeout
             let _ = client.execute("RESET statement_timeout", &[]).await;
             Ok(LockStatus::Acquired(StateLock { client: Some(client) }))
         }
-        Ok(Err(e)) => Err(format!("Query failed: {}", e)),
+        Ok(Err(e)) => {
+            // Check if it's a statement timeout (57014 - query_canceled)
+            if let Some(db_err) = e.as_db_error() {
+                if db_err.code().code() == "57014" {
+                    return Ok(LockStatus::Timeout);
+                }
+            }
+            if e.to_string().contains("canceling statement due to statement timeout") {
+                return Ok(LockStatus::Timeout);
+            }
+            Err(format!("Query failed: {}", e))
+        }
         Err(_) => Ok(LockStatus::Timeout),
     }
 }

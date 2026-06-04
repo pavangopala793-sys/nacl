@@ -23,6 +23,8 @@ async-trait = "0.1.89"
 deadpool-postgres = "0.14.1"
 
 colored = { workspace = true }
-native-tls = { version = "0.2.18", features = ["vendored"] }
-postgres-native-tls = "0.5.3"
 sqlparser = "0.62.0"
+rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+rustls-native-certs = "0.8"
+tokio-postgres-rustls = "0.13.0"
+libc = "0.2.186"

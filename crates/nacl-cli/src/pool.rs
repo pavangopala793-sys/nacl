@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use deadpool_postgres::{Config, ManagerConfig, Pool, RecyclingMethod, Runtime};
 use nacl_sal::executor::{DdlExecutor, ExecutorError};
-use postgres_native_tls::MakeTlsConnector;
 use sqlparser::ast::Statement;
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::parser::Parser;
@@ -17,15 +16,103 @@ impl PostgresExecutor {
         cfg.manager = Some(ManagerConfig { recycling_method: RecyclingMethod::Clean });
         cfg.pool = Some(deadpool_postgres::PoolConfig::new(max_pool_size));
 
-        let mut tls_builder = native_tls::TlsConnector::builder();
+        let mut secure_url = String::with_capacity(dsn.len().saturating_add(20));
+        if let Some((base, query)) = dsn.split_once('?') {
+            secure_url.push_str(base);
+            secure_url.push('?');
+            let mut first = true;
+            for p in query.split('&') {
+                if !p.starts_with("sslmode=") && !p.is_empty() {
+                    if !first {
+                        secure_url.push('&');
+                    }
+                    secure_url.push_str(p);
+                    first = false;
+                }
+            }
+            if !first {
+                secure_url.push('&');
+            }
+            secure_url.push_str("sslmode=require");
+        } else {
+            secure_url.push_str(dsn);
+            secure_url.push_str("?sslmode=require");
+        }
+        let secure_dsn = secure_url;
+        cfg.url = Some(secure_dsn);
 
-        if std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true" {
-            tls_builder.danger_accept_invalid_certs(true);
-            tls_builder.danger_accept_invalid_hostnames(true);
+        let mut root_store = rustls::RootCertStore::empty();
+        let load_results = rustls_native_certs::load_native_certs();
+        if !load_results.errors.is_empty() {
+            eprintln!(
+                "Warning: Failed to load some native certificates: {:?}",
+                load_results.errors
+            );
+        }
+        let certs = load_results.certs;
+        let (_added, ignored) = root_store.add_parsable_certificates(certs);
+        if ignored > 0 {
+            eprintln!("Warning: Failed to parse {} certificates", ignored);
         }
 
-        let tls_connector = tls_builder.build().map_err(|e| e.to_string())?;
-        let connector = MakeTlsConnector::new(tls_connector);
+        let tls_config = if std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true" {
+            use rustls::client::danger::{
+                HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+            };
+            use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+            use rustls::{DigitallySignedStruct, Error, SignatureScheme};
+            use std::sync::Arc;
+
+            #[derive(Debug)]
+            pub struct DummyVerifier(Arc<dyn ServerCertVerifier>);
+
+            impl ServerCertVerifier for DummyVerifier {
+                fn verify_server_cert(
+                    &self,
+                    _e: &CertificateDer<'_>,
+                    _i: &[CertificateDer<'_>],
+                    _s: &ServerName<'_>,
+                    _o: &[u8],
+                    _n: UnixTime,
+                ) -> Result<ServerCertVerified, Error> {
+                    Ok(ServerCertVerified::assertion())
+                }
+                fn verify_tls12_signature(
+                    &self,
+                    m: &[u8],
+                    c: &CertificateDer<'_>,
+                    d: &DigitallySignedStruct,
+                ) -> Result<HandshakeSignatureValid, Error> {
+                    self.0.verify_tls12_signature(m, c, d)
+                }
+                fn verify_tls13_signature(
+                    &self,
+                    m: &[u8],
+                    c: &CertificateDer<'_>,
+                    d: &DigitallySignedStruct,
+                ) -> Result<HandshakeSignatureValid, Error> {
+                    self.0.verify_tls13_signature(m, c, d)
+                }
+                fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+                    self.0.supported_verify_schemes()
+                }
+            }
+
+            let default_verifier =
+                rustls::client::WebPkiServerVerifier::builder(std::sync::Arc::new(root_store))
+                    .build()
+                    .map_err(|e| e.to_string())?;
+            rustls::ClientConfig::builder()
+                .dangerous()
+                .with_custom_certificate_verifier(std::sync::Arc::new(DummyVerifier(
+                    default_verifier,
+                )))
+                .with_no_client_auth()
+        } else {
+            rustls::ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth()
+        };
+
+        let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls_config);
 
         let pool = cfg
             .create_pool(Some(Runtime::Tokio1), connector)

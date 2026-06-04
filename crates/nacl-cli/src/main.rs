@@ -23,7 +23,7 @@ pub mod pool;
 
 use clap::{Parser, Subcommand};
 use colored::Colorize;
-use std::fs;
+
 use std::sync::Arc;
 
 // Injecting the core architectural boundaries
@@ -109,19 +109,48 @@ async fn main() {
     }
 }
 
+fn read_bounded(file: std::fs::File) -> Result<String, String> {
+    use std::io::Read;
+    let capacity =
+        file.metadata().map_or(0, |m| usize::try_from(m.len()).unwrap_or(0)).min(10 * 1024 * 1024);
+    let mut reader = file.take(10 * 1024 * 1024 + 1);
+    let mut content = String::with_capacity(capacity);
+    reader.read_to_string(&mut content).map_err(|e| e.to_string())?;
+    if content.len() > 10 * 1024 * 1024 {
+        return Err("File too large (exceeds 10MB limit)".to_string());
+    }
+    Ok(content)
+}
+
+fn read_bounded_no_symlink(path: &str) -> Result<String, String> {
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|e| format!("Failed to open {path} safely: {e}"))?
+    };
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(0x00200000)
+            .open(path)
+            .map_err(|e| format!("Failed to open {path} safely: {e}"))?
+    };
+    #[cfg(not(any(unix, windows)))]
+    let file = { std::fs::File::open(path).map_err(|e| format!("Failed to open {path}: {e}"))? };
+    read_bounded(file).map_err(|e| format!("Failed to read {path}: {e}"))
+}
+
 fn run_plan() -> Result<(), String> {
     println!("{}", "=> Compiling Deterministic Execution Plan...".cyan().bold());
 
     // 1. Read the declarative target state
-    if fs::symlink_metadata("schema.infra")
-        .map_err(|e| format!("Failed to stat schema.infra: {e}"))?
-        .file_type()
-        .is_symlink()
-    {
-        return Err("schema.infra cannot be a symlink for security reasons".to_string());
-    }
-    let schema_content = fs::read_to_string("schema.infra")
-        .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
+    let schema_content = read_bounded_no_symlink("schema.infra")?;
 
     // 2. Initialize the stateless compiler
     let engine = NaclEngine::default();
@@ -136,21 +165,13 @@ fn run_plan() -> Result<(), String> {
 }
 
 async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
-    if fs::symlink_metadata("schema.infra")
-        .map_err(|e| format!("Failed to stat schema.infra: {e}"))?
-        .file_type()
-        .is_symlink()
-    {
-        return Err("schema.infra cannot be a symlink for security reasons".to_string());
-    }
-    let schema_content = fs::read_to_string("schema.infra")
-        .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
+    let schema_content = read_bounded_no_symlink("schema.infra")?;
 
     // 0. The Enterprise GitOps Gate (Ticket 13)
     if headless {
         println!("{}", "=> [CI/CD MODE] Enforcing Enterprise GitOps Governance...".yellow());
 
-        let ledger_content = fs::read_to_string("schema.lineage.json")
+        let ledger_content = read_bounded_no_symlink("schema.lineage.json")
             .map_err(|e| format!("Agentic Firewall Triggered - Ledger Missing: {e}"))?;
 
         let ledger: nacl_engine::LineageLedger = serde_json::from_str(&ledger_content)
@@ -163,7 +184,16 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
         }
 
         use sha2::{Digest, Sha256};
-        let hash = format!("{:x}", Sha256::digest(schema_content.as_bytes()));
+        let mut hasher = Sha256::new();
+        let mut is_first = true;
+        for chunk in schema_content.split("\r\n") {
+            if !is_first {
+                hasher.update(b"\n");
+            }
+            hasher.update(chunk.as_bytes());
+            is_first = false;
+        }
+        let hash = format!("{:x}", hasher.finalize());
         let epoch = ledger.epochs.last().ok_or("CRITICAL GOVERNANCE FAILURE: Ledger is empty")?;
         if epoch.schema_hash != hash {
             return Err("CRITICAL GOVERNANCE FAILURE: schema.infra has been modified and does not match the signed ledger schema_hash".to_string());
