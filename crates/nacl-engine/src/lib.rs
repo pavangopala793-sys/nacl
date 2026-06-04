@@ -101,6 +101,7 @@ pub struct EmergencyBypassMetadata {
 pub mod error;
 pub mod governance;
 pub mod scheduler;
+pub mod telemetry;
 pub mod compiler {
     pub mod dialect;
     pub mod graph;
@@ -270,8 +271,9 @@ impl Default for NaclEngine<StatelessStorage> {
 }
 
 impl<S: StorageAbstraction> NaclEngine<S> {
-    #[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
-    pub fn plan(&self, source_code: &str) -> Result<ExecutionPlan, crate::error::LedgerError> {
+    #[allow(clippy::too_many_lines, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+    pub fn plan(&self, source_code: &str, execution_id: &str, environment: &str, lineage_epoch_hash: &str) -> Result<ExecutionPlan, crate::error::LedgerError> {
+        let mut telemetry = crate::telemetry::TelemetryTracker::start();
         let estimated_tokens = source_code.len().max(10) / 5;
         let tokenizer = crate::compiler::tokenizer::Tokenizer::new(source_code);
         let mut parser = crate::compiler::parser::Parser::new(tokenizer, estimated_tokens);
@@ -286,6 +288,8 @@ impl<S: StorageAbstraction> NaclEngine<S> {
                 parse_result.errors
             )));
         }
+
+        telemetry.record_frontend_complete();
 
         let mut plan = ExecutionPlan::new();
 
@@ -351,6 +355,33 @@ impl<S: StorageAbstraction> NaclEngine<S> {
                     break;
                 }
             }
+        }
+
+        telemetry.record_sort_complete();
+
+        let blast_score = plan.calculate_blast_radius();
+        let risk_level = if blast_score <= 20.0 {
+            crate::telemetry::BlastRadiusLevel::Trivial
+        } else if blast_score <= 100.0 {
+            crate::telemetry::BlastRadiusLevel::Moderate
+        } else if blast_score <= 500.0 {
+            crate::telemetry::BlastRadiusLevel::High
+        } else {
+            crate::telemetry::BlastRadiusLevel::Critical
+        };
+
+        if let Ok(telemetry_json) = telemetry.finalize(
+            execution_id,
+            "1.0.0", // mock version
+            environment,
+            lineage_epoch_hash,
+            risk_level,
+            blast_score,
+            plan.mutated_tables_count(),
+            plan.heavy_rewrites_detected(),
+            plan.infrastructure_exclusive_locks(),
+        ) {
+            eprintln!("{telemetry_json}");
         }
 
         Ok(plan)
@@ -657,7 +688,7 @@ mod tests {
     fn test_plan_error_on_lexer_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("/* unclosed block");
+        let res = engine.plan("/* unclosed block", "test", "test", "test");
         assert!(res.is_err());
     }
 
@@ -665,14 +696,14 @@ mod tests {
     fn test_plan_error_on_parse_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("table {");
+        let res = engine.plan("table {", "test", "test", "test");
         assert!(res.is_err());
     }
     #[test]
     fn test_nacl_engine_plan_multiple() {
         let engine = NaclEngine::default();
         let source = "table users { column id int column name varchar } table posts { column title varchar }";
-        let plan = engine.plan(source).unwrap();
+        let plan = engine.plan(source, "test", "test", "test").unwrap();
         let sql = plan.render_diff();
         assert!(sql.contains("users"));
         assert!(sql.contains("posts"));

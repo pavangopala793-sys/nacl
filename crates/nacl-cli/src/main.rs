@@ -155,8 +155,7 @@ fn run_plan() -> Result<(), String> {
     // 2. Initialize the stateless compiler
     let engine = NaclEngine::default();
 
-    // 3. Compute the topological diff (Target State - Current State)
-    let plan = engine.plan(&schema_content).map_err(|e| e.to_string())?;
+    let plan = engine.plan(&schema_content, "CLI-PLAN", "local", "N/A").map_err(|e| e.to_string())?;
     println!("\nNacl will perform the following actions:\n");
     // Renders the AST changes (e.g., + CREATE, ~ MODIFY, - DROP)
     println!("{}", plan.render_diff());
@@ -220,7 +219,7 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     // 2. Read schema and generate execution plan
 
     let engine = NaclEngine::default();
-    let plan = engine.plan(&schema_content).map_err(|e| e.to_string())?;
+    let plan = engine.plan(&schema_content, "CLI-APPLY", "local", "N/A").map_err(|e| e.to_string())?;
 
     let sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect);
 

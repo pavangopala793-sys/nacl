@@ -15,6 +15,21 @@ pub enum SchemaMutation {
     DropColumn { table_name: String, column_name: String },
 }
 
+impl SchemaMutation {
+    #[must_use]
+    pub fn blast_radius(&self) -> f64 {
+        // Resource Criticality for database resources is Stateful (5.0)
+        let resource_criticality = 5.0;
+        
+        let action_severity = match self {
+            Self::CreateTable { .. } | Self::AddColumn { .. } => 1.0, // Create
+            Self::DropTable { .. } | Self::DropColumn { .. } => 5.0,  // Delete
+        };
+        
+        action_severity * resource_criticality
+    }
+}
+
 impl<D: DialectTranslator> DdlCompiler<D> for SchemaMutation {
     fn compile(&self, dialect: &D) -> String {
         match self {

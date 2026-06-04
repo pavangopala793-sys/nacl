@@ -25,6 +25,43 @@ impl ExecutionPlan {
         self.mutations.push(mutation);
     }
 
+    /// Calculates the total blast radius score of this execution plan
+    #[must_use]
+    pub fn calculate_blast_radius(&self) -> f64 {
+        self.mutations.iter().map(super::mutation::SchemaMutation::blast_radius).sum()
+    }
+
+    /// Returns the number of tables being mutated
+    #[must_use]
+    pub fn mutated_tables_count(&self) -> usize {
+        let mut count: usize = 0;
+        for mutation in &self.mutations {
+            match mutation {
+                SchemaMutation::CreateTable { .. } | SchemaMutation::DropTable { .. } => count = count.saturating_add(1),
+                _ => {}
+            }
+        }
+        count
+    }
+
+    /// Checks if there are heavy rewrites (e.g. data type changes, though currently just mocked as false)
+    #[must_use]
+    pub fn heavy_rewrites_detected(&self) -> bool {
+        // Mock implementation for heavy rewrites
+        false
+    }
+
+    /// Returns a list of infrastructure exclusive locks (table names)
+    #[must_use]
+    pub fn infrastructure_exclusive_locks(&self) -> Vec<String> {
+        self.mutations.iter().map(|m| {
+            match m {
+                SchemaMutation::CreateTable { name } | SchemaMutation::DropTable { name } => name.clone(),
+                SchemaMutation::AddColumn { table_name, .. } | SchemaMutation::DropColumn { table_name, .. } => table_name.clone(),
+            }
+        }).collect()
+    }
+
     /// Compiles the execution plan into a single, transactional SQL string.
     ///
     /// Requires a specific `DialectTranslator` to ensure dialect-safe compilation.
