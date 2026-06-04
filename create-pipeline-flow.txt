@@ -1,0 +1,15 @@
+1. **Graph Update & Context:** Run `update_graph` to update `gravitan_files_purpose_and_map.md` and `gravitan_knowledge_graph.json`, then read them to build context.
+2. **UAC Sync:** Access the Google Doc (https://docs.google.com/document/d/1jw6vHEES8Ltorqg571c-MLoi0XYE7vRFdSWfSMWIxwQ) and update the "UAC" tab content with the local `.github/workflows/uac.yml` content.
+3. **Requirements Gathering:** Read the PRD, overall tickets, and individual tickets (including subtabs) from the Google Doc to get full context.
+4. **Ticket Creation:** Go to the tab for the requested ticket (e.g. `NAC-015` or `15-01`). Generate and fill in the ticket details based on the context.
+5. **Elite Discussion:** Trigger an interactive loop between a Product Manager and Engineering Manager (using Gemini 3.1 Pro preview via subagents) to discuss:
+   - Product / User persona / End product value
+   - Architecture & System Design
+   - DSA algorithms to solve the problem
+6. **Human Approval:** Present the generated ticket and PM/EM discussion summary to the user for approval. Ask whether to proceed as-is or divide into subtasks.
+7. **Branch Creation:** Once approved, execute `./create-feature-[ticketno]` to initialize the branch.
+8. **Pre-Flight Checks:** Review `QUALITY_GATES.md` and `/home/pavan/Documents/rust_filtered_patrens.text`.
+9. **Coding Partner Discussion:** Consult with the coding partner (Gemini 3.1 Pro subagent acting as Chief Architect) about the implementation plan before writing files.
+10. **Implementation:** Write the code changes.
+11. **Pipeline Validation:** Run `./run_local_pipeline` to verify the codebase passes all gates.
+12. **Pull Request:** Run `./push-pr` to push the branch and open a PR.

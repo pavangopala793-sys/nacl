@@ -1,0 +1,24 @@
+1. **Initialization:** User invokes the pipeline for a specific ticket (e.g., Ticket 15).
+2. **Context Gathering:**
+   - Run `update_graph` to update `purpose.md` and `graph.json` in the `gravitan` folder.
+   - Read the Google Doc to understand the Product Requirements Document (PRD), overall tickets, and specific ticket tabs.
+   - Sync the local `uac.yml` to the `UAC` tab in the Google Doc.
+3. **Ticket Documentation:**
+   - Locate the Google Doc tab for the given ticket (e.g., `NAC-015`).
+   - If it's a subtask (e.g., `015-01`), locate or create the subtab.
+   - Fill out the ticket details, including objective, technical specs, and acceptance criteria based on the overall ticket backlog.
+4. **Agentic Strategy Alignment:**
+   - Trigger the **Product Manager** and **Engineering Manager** subagents (or generate a discussion artifact) to debate the user persona, system design, and necessary architecture algorithms.
+   - Output their conclusions into a structured Markdown document.
+5. **Human Approval Gate:**
+   - Pause execution and request manual human approval on the documented ticket and the generated PM/EM strategy.
+   - Review and incorporate any feedback or architectural constraints provided by the human reviewer (e.g., Principal Systems Engineer).
+   - If required, conduct an additional round of PM/EM discussion and update the ticket documentation accordingly.
+6. **Feature Execution:**
+   - Once approved, run `./create-feature-[ticketno]` (or `git checkout -b feature/ticket-[ticketno] main`) to initialize the feature branch.
+   - Review `QUALITY_GATES.md` and `rust_filtered_patrens.text` to load architectural standards.
+   - Engage the **Chief Architect / Gemini 3.1 Pro** partner subagent to pair-program and validate code modifications.
+   - Execute the code changes in the repository.
+7. **Quality Validation & PR Creation:**
+   - Run `./run_local_pipeline` to verify that all linting, formatting, security (cargo-deny), and test quality gates pass successfully.
+   - If the local pipeline passes, execute `./pushpr` to push the branch and open the pull request automatically.
