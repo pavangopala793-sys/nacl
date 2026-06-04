@@ -8,7 +8,7 @@ on:
       - 'schema.lineage.json'
 
 concurrency:
-  group: nacl-deployment-queue-${{ github.head_ref || github.run_id }}
+  group: nacl-deployment-queue-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 # Global security baseline: restrict default token capabilities

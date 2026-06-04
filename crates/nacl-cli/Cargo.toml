@@ -25,3 +25,4 @@ deadpool-postgres = "0.14.1"
 colored = { workspace = true }
 native-tls = { version = "0.2.18", features = ["vendored"] }
 postgres-native-tls = "0.5.3"
+sqlparser = "0.39"

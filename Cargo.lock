@@ -1112,6 +1112,7 @@ dependencies = [
  "postgres-native-tls",
  "serde_json",
  "sha2 0.10.9",
+ "sqlparser",
  "sqlx",
  "tokio",
 ]
@@ -1878,6 +1879,15 @@ checksum = "7bba3a93db0cc4f7bdece8bb09e77e2e785c20bfebf79eb8340ed80708048790"
 dependencies = [
  "nom",
  "unicode_categories",
+]
+
+[[package]]
+name = "sqlparser"
+version = "0.39.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "743b4dc2cbde11890ccb254a8fc9d537fa41b36da00de2a1c5e9848c9bc42bd7"
+dependencies = [
+ "log",
 ]
 
 [[package]]
