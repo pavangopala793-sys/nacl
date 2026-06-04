@@ -150,10 +150,9 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
 
         use sha2::{Digest, Sha256};
         let hash = format!("{:x}", Sha256::digest(schema_content.as_bytes()));
-        if let Some(epoch) = ledger.epochs.last() {
-            if epoch.schema_hash != hash {
-                return Err("CRITICAL GOVERNANCE FAILURE: schema.infra has been modified and does not match the signed ledger schema_hash".to_string());
-            }
+        let epoch = ledger.epochs.last().ok_or("CRITICAL GOVERNANCE FAILURE: Ledger is empty")?;
+        if epoch.schema_hash != hash {
+            return Err("CRITICAL GOVERNANCE FAILURE: schema.infra has been modified and does not match the signed ledger schema_hash".to_string());
         }
     }
 

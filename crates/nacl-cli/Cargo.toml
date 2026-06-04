@@ -21,7 +21,7 @@ hex = { workspace = true }
 dotenvy = { workspace = true }
 async-trait = "0.1.89"
 deadpool-postgres = "0.14.1"
-sqlparser = "0.62.0"
+
 colored = { workspace = true }
 native-tls = { version = "0.2.18", features = ["vendored"] }
 postgres-native-tls = "0.5.3"

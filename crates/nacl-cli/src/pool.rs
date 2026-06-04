@@ -2,9 +2,6 @@ use async_trait::async_trait;
 use deadpool_postgres::{Config, ManagerConfig, Pool, RecyclingMethod, Runtime};
 use nacl_sal::executor::{DdlExecutor, ExecutorError};
 use postgres_native_tls::MakeTlsConnector;
-use sqlparser::ast::Statement;
-use sqlparser::dialect::PostgreSqlDialect;
-use sqlparser::parser::Parser;
 
 pub struct PostgresExecutor {
     pool: Pool,
@@ -47,53 +44,27 @@ impl DdlExecutor for PostgresExecutor {
         sql_block: &str,
         lock_timeout_ms: u32,
     ) -> Result<(), ExecutorError> {
-        let dialect = PostgreSqlDialect {};
-        let ast = Parser::parse_sql(&dialect, sql_block).map_err(|e| {
-            ExecutorError::ExecutionAborted(format!("Failed to parse SQL payload: {}", e))
-        })?;
-
-        for stmt in ast {
-            match stmt {
-                Statement::Commit { .. }
-                | Statement::Rollback { .. }
-                | Statement::StartTransaction { .. } => {
-                    return Err(ExecutorError::ExecutionAborted(
-                        "Transaction control keywords are forbidden in AI payload".to_string(),
-                    ));
-                }
-                _ => {}
-            }
-        }
-
         // 1. Acquire a connection safely from the pool
-        let mut client =
+        let client =
             self.pool.get().await.map_err(|e| ExecutorError::ConnectionFailed(e.to_string()))?;
 
-        // 2. Initialize the atomic execution transaction
-        let transaction = client
-            .transaction()
-            .await
-            .map_err(|e| ExecutorError::ConnectionFailed(e.to_string()))?;
-
-        // 3. THE AGENTIC FIREWALL: Enforce strict temporal locks and compute bounds
+        // 2. THE AGENTIC FIREWALL: Enforce strict temporal locks and compute bounds
+        // Since we cannot use a transaction block for concurrent indexes, we set these on the session level.
         let timeout_cmd = format!(
-            "SET LOCAL lock_timeout = '{0}ms'; SET LOCAL statement_timeout = '{0}ms';",
+            "SET lock_timeout = '{0}ms'; SET statement_timeout = '{0}ms';",
             lock_timeout_ms
         );
-        transaction.batch_execute(&timeout_cmd).await.map_err(|e| {
+        client.batch_execute(&timeout_cmd).await.map_err(|e| {
             ExecutorError::ExecutionAborted(format!("Timeout configuration failed: {}", e))
         })?;
 
-        // 4. BATCH EXECUTION: Execute the entire compiled multi-phase block safely.
-        // batch_execute is mandatory here so Phase 1, 2, 3, and 4 run atomically.
-        transaction
-            .batch_execute(sql_block)
-            .await
-            .map_err(|e| ExecutorError::ExecutionAborted(e.to_string()))?;
+        // 3. Execute the entire compiled multi-phase block safely without an explicit transaction.
+        let execution_result = client.batch_execute(sql_block).await;
 
-        // 5. Commit safely. If the function panics or returns early above,
-        // the Rust `Drop` trait automatically rolls back the transaction.
-        transaction.commit().await.map_err(|e| ExecutorError::CommitFailed(e.to_string()))?;
+        // Reset session state
+        let _ = client.batch_execute("RESET lock_timeout; RESET statement_timeout;").await;
+
+        execution_result.map_err(|e| ExecutorError::ExecutionAborted(e.to_string()))?;
 
         Ok(())
     }
