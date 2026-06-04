@@ -26,3 +26,4 @@ sqlparser = "0.62.0"
 rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 rustls-native-certs = "0.8"
 tokio-postgres-rustls = "0.13.0"
+tokio-util = "0.7.18"
