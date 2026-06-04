@@ -5,6 +5,7 @@ use tokio::time::sleep;
 // Deterministic FNV-1a 64-bit hash of "nacl::state_lock::global"
 const NACL_LOCK_ID: i64 = 3_443_138_932_550_400_233;
 
+#[allow(clippy::large_enum_variant)]
 pub enum LockStatus {
     Acquired(Client),
     Timeout,
