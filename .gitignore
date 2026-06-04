@@ -13,3 +13,5 @@ get-pip.py
 ticketinfo.txt
 uac_logs.txt
 *.log
+create-pipeline-flow.txt
+create-ticket-flow.txt

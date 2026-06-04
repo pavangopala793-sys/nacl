@@ -8,7 +8,7 @@ on:
       - 'schema.lineage.json'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: nacl-deployment-queue-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 # Global security baseline: restrict default token capabilities
@@ -24,21 +24,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-
-    services:
-      postgres:
-        image: postgres:14@sha256:a209aced4fa19381231fae4d9a4c5816f7691294f13572f8bddc082ba32e1c7c
-        env:
-          POSTGRES_USER: mock_user
-          POSTGRES_PASSWORD: mock_pass
-          POSTGRES_DB: mock_db
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
 
     steps:
       - name: Checkout Trusted Engine (Base)
@@ -74,11 +59,11 @@ jobs:
           
           # 2. Enforce the 60,000 character hard truncation safety boundary.
           #    Follow up with iconv to purge any invalid dangling UTF-8 bytes.
-          truncate -s 60000 /tmp/raw_stdout.txt || true
-          truncate -s 60000 /tmp/raw_stderr.txt || true
+          head -c 60000 /tmp/raw_stdout.txt > /tmp/clipped_stdout.txt || true
+          head -c 60000 /tmp/raw_stderr.txt > /tmp/clipped_stderr.txt || true
           
-          cat /tmp/raw_stdout.txt | iconv -f utf-8 -t utf-8 -c > /tmp/clean_stdout.txt || true
-          cat /tmp/raw_stderr.txt | iconv -f utf-8 -t utf-8 -c > /tmp/clean_stderr.txt || true
+          cat /tmp/clipped_stdout.txt | iconv -f utf-8 -t utf-8 -c > /tmp/clean_stdout.txt || true
+          cat /tmp/clipped_stderr.txt | iconv -f utf-8 -t utf-8 -c > /tmp/clean_stderr.txt || true
 
           # 3. Sanitize output to prevent markdown injection / log spoofing
           export LC_ALL=C
