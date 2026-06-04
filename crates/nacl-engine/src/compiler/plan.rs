@@ -37,7 +37,9 @@ impl ExecutionPlan {
         let mut count: usize = 0;
         for mutation in &self.mutations {
             match mutation {
-                SchemaMutation::CreateTable { .. } | SchemaMutation::DropTable { .. } => count = count.saturating_add(1),
+                SchemaMutation::CreateTable { .. } | SchemaMutation::DropTable { .. } => {
+                    count = count.saturating_add(1)
+                }
                 _ => {}
             }
         }
@@ -54,12 +56,16 @@ impl ExecutionPlan {
     /// Returns a list of infrastructure exclusive locks (table names)
     #[must_use]
     pub fn infrastructure_exclusive_locks(&self) -> Vec<String> {
-        self.mutations.iter().map(|m| {
-            match m {
-                SchemaMutation::CreateTable { name } | SchemaMutation::DropTable { name } => name.clone(),
-                SchemaMutation::AddColumn { table_name, .. } | SchemaMutation::DropColumn { table_name, .. } => table_name.clone(),
-            }
-        }).collect()
+        self.mutations
+            .iter()
+            .map(|m| match m {
+                SchemaMutation::CreateTable { name } | SchemaMutation::DropTable { name } => {
+                    name.clone()
+                }
+                SchemaMutation::AddColumn { table_name, .. }
+                | SchemaMutation::DropColumn { table_name, .. } => table_name.clone(),
+            })
+            .collect()
     }
 
     /// Compiles the execution plan into a single, transactional SQL string.

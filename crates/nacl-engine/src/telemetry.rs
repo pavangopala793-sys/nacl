@@ -48,11 +48,7 @@ pub struct TelemetryTracker {
 impl TelemetryTracker {
     #[must_use]
     pub fn start() -> Self {
-        Self {
-            start_time: Instant::now(),
-            frontend_done: None,
-            sort_done: None,
-        }
+        Self { start_time: Instant::now(), frontend_done: None, sort_done: None }
     }
 
     pub fn record_frontend_complete(&mut self) {

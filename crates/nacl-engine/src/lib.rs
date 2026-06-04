@@ -272,7 +272,13 @@ impl Default for NaclEngine<StatelessStorage> {
 
 impl<S: StorageAbstraction> NaclEngine<S> {
     #[allow(clippy::too_many_lines, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
-    pub fn plan(&self, source_code: &str, execution_id: &str, environment: &str, lineage_epoch_hash: &str) -> Result<ExecutionPlan, crate::error::LedgerError> {
+    pub fn plan(
+        &self,
+        source_code: &str,
+        execution_id: &str,
+        environment: &str,
+        lineage_epoch_hash: &str,
+    ) -> Result<ExecutionPlan, crate::error::LedgerError> {
         let mut telemetry = crate::telemetry::TelemetryTracker::start();
         let estimated_tokens = source_code.len().max(10) / 5;
         let tokenizer = crate::compiler::tokenizer::Tokenizer::new(source_code);
