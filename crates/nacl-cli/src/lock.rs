@@ -6,7 +6,7 @@ use tokio::time::sleep;
 const NACL_LOCK_ID: i64 = 3_443_138_932_550_400_233;
 
 pub enum LockStatus {
-    Acquired(Box<Client>),
+    Acquired(Client),
     Timeout,
 }
 
@@ -30,7 +30,7 @@ pub async fn acquire_state_lock(pool: &Pool, max_retries: u32) -> Result<LockSta
 
         if is_locked {
             println!("🟢 System state lock acquired successfully.");
-            return Ok(LockStatus::Acquired(Box::new(client)));
+            return Ok(LockStatus::Acquired(client));
         }
 
         current_retry = current_retry.saturating_add(1);

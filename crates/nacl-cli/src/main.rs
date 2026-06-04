@@ -129,6 +129,9 @@ fn run_plan() -> Result<(), String> {
 }
 
 async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
+    let schema_content = fs::read_to_string("schema.infra")
+        .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
+
     // 0. The Enterprise GitOps Gate (Ticket 13)
     if headless {
         println!("{}", "=> [CI/CD MODE] Enforcing Enterprise GitOps Governance...".yellow());
@@ -145,10 +148,8 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
             return Err(format!("CRITICAL GOVERNANCE FAILURE: {}", e));
         }
 
-        let schema_infra = fs::read_to_string("schema.infra")
-            .map_err(|e| format!("Agentic Firewall Triggered - Schema Missing: {e}"))?;
         use sha2::{Digest, Sha256};
-        let hash = format!("{:x}", Sha256::digest(schema_infra.as_bytes()));
+        let hash = format!("{:x}", Sha256::digest(schema_content.as_bytes()));
         if let Some(epoch) = ledger.epochs.last() {
             if epoch.schema_hash != hash {
                 return Err("CRITICAL GOVERNANCE FAILURE: schema.infra has been modified and does not match the signed ledger schema_hash".to_string());
@@ -174,8 +175,6 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     };
 
     // 2. Read schema and generate execution plan
-    let schema_content = fs::read_to_string("schema.infra")
-        .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
 
     let engine = NaclEngine::default();
     let plan = engine.plan(&schema_content).map_err(|e| e.to_string())?;

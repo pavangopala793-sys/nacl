@@ -20,7 +20,7 @@ impl PostgresExecutor {
 
         let mut tls_builder = native_tls::TlsConnector::builder();
 
-        if std::env::var("NACL_LOCAL_DEV").is_ok() {
+        if std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true" {
             tls_builder.danger_accept_invalid_certs(true);
         }
 
