@@ -113,6 +113,13 @@ fn run_plan() -> Result<(), String> {
     println!("{}", "=> Compiling Deterministic Execution Plan...".cyan().bold());
 
     // 1. Read the declarative target state
+    if fs::symlink_metadata("schema.infra")
+        .map_err(|e| format!("Failed to stat schema.infra: {e}"))?
+        .file_type()
+        .is_symlink()
+    {
+        return Err("schema.infra cannot be a symlink for security reasons".to_string());
+    }
     let schema_content = fs::read_to_string("schema.infra")
         .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
 
@@ -129,6 +136,13 @@ fn run_plan() -> Result<(), String> {
 }
 
 async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
+    if fs::symlink_metadata("schema.infra")
+        .map_err(|e| format!("Failed to stat schema.infra: {e}"))?
+        .file_type()
+        .is_symlink()
+    {
+        return Err("schema.infra cannot be a symlink for security reasons".to_string());
+    }
     let schema_content = fs::read_to_string("schema.infra")
         .map_err(|e| format!("Failed to read schema.infra: {e}"))?;
 

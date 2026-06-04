@@ -5,9 +5,23 @@ use tokio::time::timeout;
 // Deterministic FNV-1a 64-bit hash of "nacl::state_lock::global"
 const NACL_LOCK_ID: i64 = 3_443_138_932_550_400_233;
 
+pub struct StateLock {
+    pub client: Option<Client>,
+}
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        if let Some(client) = self.client.take() {
+            tokio::spawn(async move {
+                let _ = client.execute("SELECT pg_advisory_unlock($1)", &[&NACL_LOCK_ID]).await;
+            });
+        }
+    }
+}
+
 #[allow(clippy::large_enum_variant)]
 pub enum LockStatus {
-    Acquired(Client),
+    Acquired(StateLock),
     Timeout,
 }
 
@@ -20,12 +34,20 @@ pub async fn acquire_state_lock(pool: &Pool, timeout_secs: u64) -> Result<LockSt
 
     println!("Waiting for state lock...");
 
+    // Enforce database-side timeout so queries are canceled if the Rust future times out
+    client
+        .execute(&format!("SET statement_timeout = '{}ms'", timeout_secs.saturating_mul(1000)), &[])
+        .await
+        .map_err(|e| format!("Failed to set statement timeout: {}", e))?;
+
     let query_future = client.execute("SELECT pg_advisory_lock($1)", &[&NACL_LOCK_ID]);
 
     match timeout(Duration::from_secs(timeout_secs), query_future).await {
         Ok(Ok(_)) => {
             println!("🟢 System state lock acquired successfully.");
-            Ok(LockStatus::Acquired(client))
+            // Reset statement timeout
+            let _ = client.execute("RESET statement_timeout", &[]).await;
+            Ok(LockStatus::Acquired(StateLock { client: Some(client) }))
         }
         Ok(Err(e)) => Err(format!("Query failed: {}", e)),
         Err(_) => Ok(LockStatus::Timeout),

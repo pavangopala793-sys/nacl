@@ -21,6 +21,7 @@ impl PostgresExecutor {
 
         if std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true" {
             tls_builder.danger_accept_invalid_certs(true);
+            tls_builder.danger_accept_invalid_hostnames(true);
         }
 
         let tls_connector = tls_builder.build().map_err(|e| e.to_string())?;
