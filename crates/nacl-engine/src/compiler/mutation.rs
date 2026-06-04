@@ -4,7 +4,13 @@ use super::dialect::{ColumnType, DialectTranslator};
 
 pub trait DdlCompiler<D: DialectTranslator> {
     #[must_use]
-    fn compile(&self, dialect: &D) -> String;
+    fn compile(&self, dialect: &D) -> String {
+        let mut script = String::new();
+        self.compile_to(dialect, &mut script);
+        script
+    }
+
+    fn compile_to(&self, dialect: &D, buffer: &mut String);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,26 +37,30 @@ impl SchemaMutation {
 }
 
 impl<D: DialectTranslator> DdlCompiler<D> for SchemaMutation {
-    fn compile(&self, dialect: &D) -> String {
+    fn compile_to(&self, dialect: &D, buffer: &mut String) {
+        use std::fmt::Write;
         match self {
             Self::CreateTable { name } => {
                 let safe_name = dialect.quote_identifier(name);
-                format!("CREATE TABLE {safe_name} ();")
+                let _ = write!(buffer, "CREATE TABLE {safe_name} ();");
             }
             Self::DropTable { name } => {
                 let safe_name = dialect.quote_identifier(name);
-                format!("DROP TABLE {safe_name};")
+                let _ = write!(buffer, "DROP TABLE {safe_name};");
             }
             Self::AddColumn { table_name, column_name, data_type } => {
                 let safe_table = dialect.quote_identifier(table_name);
                 let safe_column = dialect.quote_identifier(column_name);
                 let translated_type = dialect.translate_type(data_type);
-                format!("ALTER TABLE {safe_table} ADD COLUMN {safe_column} {translated_type};")
+                let _ = write!(
+                    buffer,
+                    "ALTER TABLE {safe_table} ADD COLUMN {safe_column} {translated_type};"
+                );
             }
             Self::DropColumn { table_name, column_name } => {
                 let safe_table = dialect.quote_identifier(table_name);
                 let safe_column = dialect.quote_identifier(column_name);
-                format!("ALTER TABLE {safe_table} DROP COLUMN {safe_column};")
+                let _ = write!(buffer, "ALTER TABLE {safe_table} DROP COLUMN {safe_column};");
             }
         }
     }

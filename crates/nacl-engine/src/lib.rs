@@ -383,9 +383,9 @@ impl<S: StorageAbstraction> NaclEngine<S> {
             lineage_epoch_hash,
             risk_level,
             blast_score,
-            plan.mutated_tables_count(),
+            plan.created_or_dropped_tables_count(),
             plan.heavy_rewrites_detected(),
-            plan.infrastructure_exclusive_locks(),
+            plan.infrastructure_exclusive_locks().into_iter().map(String::from).collect(),
         ) {
             eprintln!("{telemetry_json}");
         }

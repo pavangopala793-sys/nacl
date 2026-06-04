@@ -33,37 +33,33 @@ impl ExecutionPlan {
 
     /// Returns the number of tables being mutated
     #[must_use]
-    pub fn mutated_tables_count(&self) -> usize {
-        let mut count: usize = 0;
-        for mutation in &self.mutations {
-            match mutation {
-                SchemaMutation::CreateTable { .. } | SchemaMutation::DropTable { .. } => {
-                    count = count.saturating_add(1)
-                }
-                _ => {}
-            }
-        }
-        count
+    pub fn created_or_dropped_tables_count(&self) -> usize {
+        self.mutations
+            .iter()
+            .filter(|m| {
+                matches!(m, SchemaMutation::CreateTable { .. } | SchemaMutation::DropTable { .. })
+            })
+            .count()
     }
 
     /// Checks if there are heavy rewrites (e.g. data type changes, though currently just mocked as false)
     #[must_use]
-    pub fn heavy_rewrites_detected(&self) -> bool {
+    pub const fn heavy_rewrites_detected(&self) -> bool {
         // Mock implementation for heavy rewrites
         false
     }
 
     /// Returns a list of infrastructure exclusive locks (table names)
     #[must_use]
-    pub fn infrastructure_exclusive_locks(&self) -> Vec<String> {
+    pub fn infrastructure_exclusive_locks(&self) -> std::collections::HashSet<&str> {
         self.mutations
             .iter()
             .map(|m| match m {
                 SchemaMutation::CreateTable { name } | SchemaMutation::DropTable { name } => {
-                    name.clone()
+                    name.as_str()
                 }
                 SchemaMutation::AddColumn { table_name, .. }
-                | SchemaMutation::DropColumn { table_name, .. } => table_name.clone(),
+                | SchemaMutation::DropColumn { table_name, .. } => table_name.as_str(),
             })
             .collect()
     }
@@ -87,7 +83,7 @@ impl ExecutionPlan {
         script.push_str(&dialect.begin_transaction());
 
         for mutation in &self.mutations {
-            script.push_str(&mutation.compile(dialect));
+            mutation.compile_to(dialect, &mut script);
             script.push('\n');
         }
 
@@ -105,7 +101,7 @@ impl ExecutionPlan {
 
         let mut script = String::with_capacity(1024);
         for mutation in &self.mutations {
-            script.push_str(&mutation.compile(dialect));
+            mutation.compile_to(dialect, &mut script);
             script.push('\n');
         }
 
@@ -136,7 +132,9 @@ impl ExecutionPlan {
                 }
             }
         }
-        diff.trim_end().to_string()
+        let len = diff.trim_end().len();
+        diff.truncate(len);
+        diff
     }
 }
 
