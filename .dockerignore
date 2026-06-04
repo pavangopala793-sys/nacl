@@ -8,3 +8,6 @@ target/
 .gitnexus/
 run_logs.txt
 .ai-review/
+.env
+*.pem
+*.key

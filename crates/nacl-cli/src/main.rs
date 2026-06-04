@@ -23,8 +23,8 @@ pub mod pool;
 
 use clap::{Parser, Subcommand};
 use colored::Colorize;
-
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 // Injecting the core architectural boundaries
 use crate::pool::PostgresExecutor;
@@ -72,27 +72,73 @@ enum Commands {
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> std::process::ExitCode {
+    let cancel_token = CancellationToken::new();
+    let cloned_token = cancel_token.clone();
+
+    tokio::spawn(async move {
+        #[cfg(unix)]
+        let mut sigterm =
+            match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    eprintln!("[!] Failed to bind SIGTERM listener: {}", e);
+                    None
+                }
+            };
+
+        #[cfg(unix)]
+        let sigterm_future = async {
+            if let Some(ref mut s) = sigterm {
+                s.recv().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+
+        #[cfg(not(unix))]
+        let sigterm_future = std::future::pending::<()>();
+
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            () = sigterm_future => {}
+        }
+        eprintln!("\n[!] Caught SIGINT/SIGTERM. Terminating gracefully and dropping locks...");
+        cloned_token.cancel();
+    });
+
+    // 1. Load .env if present before parsing arguments
+    dotenvy::dotenv().ok();
+
     let cli = Cli::parse();
 
-    let result = match cli.command {
-        Commands::Init { force } => {
-            println!("{}", "=> Initializing Nacl workspace...".cyan().bold());
-            let res = commands::run_init(force);
-            if res.is_ok() {
-                println!(
-                    "{}",
-                    "[✓] Successfully generated schema.infra and schema.lineage.json".green()
-                );
+    let execution_future = async {
+        match cli.command {
+            Commands::Init { force } => {
+                println!("{}", "=> Initializing Nacl workspace...".cyan().bold());
+                let res = commands::run_init(force).await;
+                if res.is_ok() {
+                    println!(
+                        "{}",
+                        "[✓] Successfully generated schema.infra and schema.lineage.json".green()
+                    );
+                }
+                res
             }
-            res
+            Commands::Bootstrap { dsn, schema } => commands::run_bootstrap_cmd(dsn, schema).await,
+
+            Commands::Plan => run_plan().await,
+
+            // Pass the headless flag into the execution router
+            Commands::Apply { dsn, headless } => run_apply(dsn, headless).await,
         }
-        Commands::Bootstrap { dsn, schema } => commands::run_bootstrap_cmd(dsn, schema).await,
+    };
 
-        Commands::Plan => run_plan(),
-
-        // Pass the headless flag into the execution router
-        Commands::Apply { dsn, headless } => run_apply(dsn, headless).await,
+    let result = tokio::select! {
+        res = execution_future => res,
+        () = cancel_token.cancelled() => {
+            Err("Aborted by signal".to_string())
+        }
     };
 
     if let Err(e) = result {
@@ -105,26 +151,39 @@ async fn main() {
         } else {
             eprintln!("{} Error: {}", "[!]".red().bold(), e);
         }
-        std::process::exit(1);
+        std::process::ExitCode::FAILURE
+    } else {
+        std::process::ExitCode::SUCCESS
     }
 }
 
-fn run_plan() -> Result<(), String> {
-    println!("{}", "=> Compiling Deterministic Execution Plan...".cyan().bold());
-
-    // 1. Read the declarative target state
-    let schema_content =
-        nacl_engine::read_bounded_no_symlink(std::path::Path::new("schema.infra"))?;
-
-    // 2. Initialize the stateless compiler
-    let engine = NaclEngine::default();
-
-    let plan =
-        engine.plan(&schema_content, "CLI-PLAN", "local", "N/A").map_err(|e| e.to_string())?;
-
+fn print_telemetry(plan: &nacl_engine::compiler::plan::ExecutionPlan) {
     if let Some(telemetry) = &plan.telemetry_json {
         eprintln!("{telemetry}");
     }
+}
+
+async fn run_plan() -> Result<(), String> {
+    println!("{}", "=> Compiling Deterministic Execution Plan...".cyan().bold());
+
+    // 1. Read the declarative target state
+    let schema_content = tokio::task::spawn_blocking(|| {
+        nacl_engine::read_bounded_no_symlink(std::path::Path::new("schema.infra"))
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
+    .map_err(|e| format!("Failed to read schema.infra: {}", e))?;
+
+    // 2. Initialize the stateless compiler
+    let plan = tokio::task::spawn_blocking(move || {
+        let engine = NaclEngine::default();
+        engine.plan(&schema_content, "CLI-PLAN", "local", "N/A")
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
+    .map_err(|e| e.to_string())?;
+
+    print_telemetry(&plan);
 
     println!("\nNacl will perform the following actions:\n");
     // Renders the AST changes (e.g., + CREATE, ~ MODIFY, - DROP)
@@ -134,8 +193,12 @@ fn run_plan() -> Result<(), String> {
 }
 
 async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
-    let schema_content =
-        nacl_engine::read_bounded_no_symlink(std::path::Path::new("schema.infra"))?;
+    let schema_content = tokio::task::spawn_blocking(|| {
+        nacl_engine::read_bounded_no_symlink(std::path::Path::new("schema.infra"))
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
+    .map_err(|e| format!("Failed to read schema.infra: {}", e))?;
 
     // 0. The Enterprise GitOps Gate (Ticket 13)
     if headless {
@@ -143,11 +206,13 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
 
         use nacl_engine::LineageLedger;
         use nacl_engine::LineageOrchestrator;
-        let ledger = LineageLedger::load_ledger(std::path::Path::new("schema.lineage.json"))
-            .map_err(|e| format!("Agentic Firewall Triggered - Corrupt Ledger: {e}"))?;
+        let ledger = tokio::task::spawn_blocking(|| {
+            LineageLedger::load_ledger(std::path::Path::new("schema.lineage.json"))
+        })
+        .await
+        .map_err(|e| format!("Task failed: {}", e))?
+        .map_err(|e| format!("Agentic Firewall Triggered - Corrupt Ledger: {e}"))?;
 
-        // Assuming validate_engine_state is your unified validation function.
-        // Update this method name to match whatever you named it in Phase 1 (e.g., verify_signature_bundle).
         if let Err(e) = nacl_engine::validate_engine_state(&ledger) {
             return Err(format!("CRITICAL GOVERNANCE FAILURE: {}", e));
         }
@@ -178,15 +243,23 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
 
     // 2. Read schema and generate execution plan
 
-    let engine = NaclEngine::default();
-    let plan =
-        engine.plan(&schema_content, "CLI-APPLY", "local", "N/A").map_err(|e| e.to_string())?;
+    let (plan, sql) = tokio::task::spawn_blocking(move || {
+        let engine = NaclEngine::default();
+        let plan_res = engine.plan(&schema_content, "CLI-APPLY", "local", "N/A");
+        match plan_res {
+            Ok(p) => {
+                let s = p.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect);
+                Ok((p, s))
+            }
+            Err(e) => Err(e),
+        }
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
+    .map_err(|e| e.to_string())?;
 
-    if let Some(telemetry) = &plan.telemetry_json {
-        eprintln!("{telemetry}");
-    }
+    print_telemetry(&plan);
 
-    let sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect);
     println!("{}", sql.dimmed());
 
     // 3. Inject the physical executor into the analytical engine

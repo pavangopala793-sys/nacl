@@ -1174,6 +1174,7 @@ dependencies = [
  "sqlx",
  "tokio",
  "tokio-postgres-rustls",
+ "tokio-util",
 ]
 
 [[package]]
