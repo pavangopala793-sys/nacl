@@ -51,7 +51,7 @@ impl ExecutionPlan {
 
     /// Returns a list of infrastructure exclusive locks (table names)
     #[must_use]
-    pub fn infrastructure_exclusive_locks(&self) -> std::collections::HashSet<&str> {
+    pub fn infrastructure_exclusive_locks(&self) -> std::collections::BTreeSet<&str> {
         self.mutations
             .iter()
             .map(|m| match m {

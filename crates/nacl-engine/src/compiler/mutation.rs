@@ -38,29 +38,39 @@ impl SchemaMutation {
 
 impl<D: DialectTranslator> DdlCompiler<D> for SchemaMutation {
     fn compile_to(&self, dialect: &D, buffer: &mut String) {
-        use std::fmt::Write;
         match self {
             Self::CreateTable { name } => {
                 let safe_name = dialect.quote_identifier(name);
-                let _ = write!(buffer, "CREATE TABLE {safe_name} ();");
+                buffer.push_str("CREATE TABLE ");
+                buffer.push_str(&safe_name);
+                buffer.push_str(" ();");
             }
             Self::DropTable { name } => {
                 let safe_name = dialect.quote_identifier(name);
-                let _ = write!(buffer, "DROP TABLE {safe_name};");
+                buffer.push_str("DROP TABLE ");
+                buffer.push_str(&safe_name);
+                buffer.push(';');
             }
             Self::AddColumn { table_name, column_name, data_type } => {
                 let safe_table = dialect.quote_identifier(table_name);
                 let safe_column = dialect.quote_identifier(column_name);
                 let translated_type = dialect.translate_type(data_type);
-                let _ = write!(
-                    buffer,
-                    "ALTER TABLE {safe_table} ADD COLUMN {safe_column} {translated_type};"
-                );
+                buffer.push_str("ALTER TABLE ");
+                buffer.push_str(&safe_table);
+                buffer.push_str(" ADD COLUMN ");
+                buffer.push_str(&safe_column);
+                buffer.push(' ');
+                buffer.push_str(&translated_type);
+                buffer.push(';');
             }
             Self::DropColumn { table_name, column_name } => {
                 let safe_table = dialect.quote_identifier(table_name);
                 let safe_column = dialect.quote_identifier(column_name);
-                let _ = write!(buffer, "ALTER TABLE {safe_table} DROP COLUMN {safe_column};");
+                buffer.push_str("ALTER TABLE ");
+                buffer.push_str(&safe_table);
+                buffer.push_str(" DROP COLUMN ");
+                buffer.push_str(&safe_column);
+                buffer.push(';');
             }
         }
     }

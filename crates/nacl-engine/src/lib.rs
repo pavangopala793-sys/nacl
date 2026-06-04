@@ -203,7 +203,8 @@ impl LineageOrchestrator for LineageLedger {
         self.verify_chain_integrity()?;
 
         let mut hasher = Sha256::new();
-        hasher.update(schema_infra_content.as_bytes());
+        let normalized = schema_infra_content.replace("\r\n", "\n");
+        hasher.update(normalized.as_bytes());
         let schema_hash = hex::encode(hasher.finalize());
 
         let (id, parent_hash) = self.epochs.last().map_or_else(

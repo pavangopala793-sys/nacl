@@ -75,11 +75,10 @@ impl TelemetryTracker {
         let now = Instant::now();
         let f_done = self.frontend_done.unwrap_or(now);
         let s_done = self.sort_done.unwrap_or(now);
-
-        let frontend_parse_us = f_done.duration_since(self.start_time).as_micros();
-        let topological_sort_us = s_done.duration_since(f_done).as_micros();
-        let ddl_generation_us = now.duration_since(s_done).as_micros();
-        let total_compilation_us = now.duration_since(self.start_time).as_micros();
+        let frontend_parse_us = f_done.saturating_duration_since(self.start_time).as_micros();
+        let topological_sort_us = s_done.saturating_duration_since(f_done).as_micros();
+        let ddl_generation_us = now.saturating_duration_since(s_done).as_micros();
+        let total_compilation_us = now.saturating_duration_since(self.start_time).as_micros();
 
         let frame = NaclTelemetryFrame {
             execution_id: execution_id.to_string(),
