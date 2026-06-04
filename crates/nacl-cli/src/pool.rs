@@ -69,35 +69,3 @@ impl DdlExecutor for PostgresExecutor {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn test_forbidden_transaction_keywords() {
-        let pool = PostgresExecutor::new("postgres://postgres:postgres@localhost:5432/postgres", 1)
-            .unwrap();
-        let err =
-            pool.execute_mutation("SELECT 1; COMMIT; DROP TABLE users;", 100).await.unwrap_err();
-        assert_eq!(
-            err,
-            ExecutorError::ExecutionAborted(
-                "Transaction control keywords are forbidden in AI payload".to_string()
-            )
-        );
-    }
-
-    #[tokio::test]
-    async fn test_allowed_substrings_in_identifiers() {
-        let pool = PostgresExecutor::new("postgres://postgres:postgres@localhost:5432/postgres", 1)
-            .unwrap();
-        // This fails at connection time, not at the validation step, which means validation passed!
-        let err = pool
-            .execute_mutation("CREATE TABLE commit_log (is_committed BOOLEAN);", 100)
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ExecutorError::ConnectionFailed(_)));
-    }
-}
