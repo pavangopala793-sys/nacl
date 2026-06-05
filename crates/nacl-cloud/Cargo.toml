@@ -8,9 +8,21 @@ license.workspace = true
 
 [dependencies]
 tokio = { workspace = true }
-axum = "0.7"
+axum = { version = "0.7" }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+nacl-engine = { path = "../nacl-engine" }
+nacl-sal = { path = "../nacl-sal" }
+async-trait = "0.1"
+tower = { version = "0.5", features = ["limit", "timeout", "load-shed"] }
+tokio-util = { version = "0.7.18", features = ["rt"] }
+deadpool-postgres = "0.14.1"
+sqlparser = "0.62.0"
+rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+rustls-native-certs = "0.8"
+tokio-postgres-rustls = "0.13.0"
 
 
 [lints]
