@@ -392,8 +392,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracker.spawn(async move {
         while let Some((payload, execution_id)) = ddl_rx.recv().await {
             let nacl_executor_bg = nacl_executor.clone();
-            let res =
-                tokio::spawn(async move { nacl_executor_bg.apply_plan(&payload.sql).await }).await;
+            let res = tokio::spawn(async move {
+                nacl_executor_bg.apply_plan(&payload.environment, &payload.sql).await
+            })
+            .await;
 
             match res {
                 Ok(Err(e)) => {

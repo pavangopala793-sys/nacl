@@ -131,6 +131,7 @@ impl PostgresExecutor {
 impl DdlExecutor for PostgresExecutor {
     async fn execute_mutation(
         &self,
+        _tenant_id: &str,
         sql_block: &str,
         lock_timeout_ms: u32,
     ) -> Result<(), ExecutorError> {
@@ -138,6 +139,20 @@ impl DdlExecutor for PostgresExecutor {
         let ast = Parser::parse_sql(&dialect, sql_block).map_err(|e| {
             ExecutorError::ExecutionAborted(format!("Failed to parse SQL payload: {}", e))
         })?;
+
+        let tokens = sqlparser::tokenizer::Tokenizer::new(&dialect, sql_block)
+            .tokenize()
+            .unwrap_or_default();
+        for window in tokens.windows(3) {
+            if let [sqlparser::tokenizer::Token::Word(_), sqlparser::tokenizer::Token::Period, sqlparser::tokenizer::Token::Word(_)] =
+                window
+            {
+                return Err(ExecutorError::ExecutionAborted(
+                    "Schema-qualified names are strictly forbidden in tenant-isolated payload"
+                        .to_string(),
+                ));
+            }
+        }
 
         for stmt in ast {
             match stmt {
@@ -194,8 +209,10 @@ mod tests {
     async fn test_forbidden_transaction_keywords() {
         let pool = PostgresExecutor::new("postgres://postgres:postgres@localhost:5432/postgres", 1)
             .unwrap();
-        let err =
-            pool.execute_mutation("SELECT 1; COMMIT; DROP TABLE users;", 100).await.unwrap_err();
+        let err = pool
+            .execute_mutation("local_cli", "SELECT 1; COMMIT; DROP TABLE users;", 100)
+            .await
+            .unwrap_err();
         assert_eq!(
             err,
             ExecutorError::ExecutionAborted(
@@ -210,7 +227,7 @@ mod tests {
             .unwrap();
         // This fails at connection time, not at the validation step, which means validation passed!
         let err = pool
-            .execute_mutation("CREATE TABLE commit_log (is_committed BOOLEAN);", 100)
+            .execute_mutation("local_cli", "CREATE TABLE commit_log (is_committed BOOLEAN);", 100)
             .await
             .unwrap_err();
         assert!(matches!(err, ExecutorError::ConnectionFailed(_)));

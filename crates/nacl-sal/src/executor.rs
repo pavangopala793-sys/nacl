@@ -18,6 +18,7 @@ pub trait DdlExecutor: Send + Sync {
     /// Executes a fully compiled, dialect-formatted SQL block inside a protected transaction.
     async fn execute_mutation(
         &self,
+        tenant_id: &str,
         sql_block: &str,
         lock_timeout_ms: u32,
     ) -> Result<(), ExecutorError>;
