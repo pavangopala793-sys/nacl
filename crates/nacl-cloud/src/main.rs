@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::signal;
 use tokio::sync::Semaphore;
-use tracing::{error, info, Level};
+use tracing::{info, Level};
 use tracing_subscriber::FmtSubscriber;
 
 async fn healthz() -> &'static str {
@@ -25,28 +25,33 @@ async fn ready() -> &'static str {
 #[derive(Clone)]
 struct AppState {
     semaphore: Arc<Semaphore>,
+    request_timeout: Duration,
 }
 
+#[allow(clippy::significant_drop_tightening)]
+#[allow(unused_variables)]
 async fn global_limit_and_timeout(
     State(state): State<AppState>,
     req: Request,
     next: Next,
-) -> Result<Response, (StatusCode, String)> {
-    let result = tokio::time::timeout(Duration::from_secs(10), async {
-        let _permit = state.semaphore.acquire().await.map_err(|e| {
-            error!("Failed to acquire semaphore permit: {}", e);
-            (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error".to_string())
-        })?;
+) -> Result<Response, (StatusCode, &'static str)> {
+    let permit = state.semaphore.try_acquire().map_err(|e| match e {
+        tokio::sync::TryAcquireError::NoPermits => {
+            tracing::debug!("Concurrency limit reached");
+            (StatusCode::TOO_MANY_REQUESTS, "Too Many Requests")
+        }
+        tokio::sync::TryAcquireError::Closed => {
+            tracing::error!("Semaphore closed unexpectedly");
+            (StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable")
+        }
+    })?;
 
-        Ok(next.run(req).await)
-    })
-    .await;
+    let result = tokio::time::timeout(state.request_timeout, next.run(req)).await.map_err(|_| {
+        tracing::warn!("Request timed out");
+        (StatusCode::GATEWAY_TIMEOUT, "Gateway Timeout")
+    });
 
-    match result {
-        Ok(Ok(response)) => Ok(response),
-        Ok(Err(err)) => Err(err),
-        Err(_) => Err((StatusCode::REQUEST_TIMEOUT, "Request timed out".to_string())),
-    }
+    result
 }
 
 #[tokio::main]
@@ -57,12 +62,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     info!("Initializing nacl-cloud async web daemon...");
 
-    let state = AppState { semaphore: Arc::new(Semaphore::new(100)) };
+    let concurrency_limit: usize =
+        std::env::var("CONCURRENCY_LIMIT").ok().as_deref().unwrap_or("100").parse()?;
+
+    let timeout_secs: u64 =
+        std::env::var("REQUEST_TIMEOUT_SECS").ok().as_deref().unwrap_or("10").parse()?;
+
+    let state = AppState {
+        semaphore: Arc::new(Semaphore::new(concurrency_limit)),
+        request_timeout: Duration::from_secs(timeout_secs),
+    };
 
     let api_router = Router::new()
         .route("/v1/status", get(|| async { "API is protected" }))
         .layer(middleware::from_fn_with_state(state.clone(), global_limit_and_timeout));
 
+    // Health probes are intentionally outside the rate-limiting/timeout middleware
+    // so that k8s liveness checks remain reachable under high load
     let app = Router::new()
         .route("/healthz", get(healthz))
         .route("/ready", get(ready))
@@ -74,36 +90,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
 
-    // Start serving with graceful shutdown
-    axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
-
-    info!("Server shutdown completed gracefully.");
-    Ok(())
-}
-
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        let _ = signal::ctrl_c().await;
-    };
-
+    // Bind OS signals synchronously to fail-fast cleanly via ? if OS is degraded
     #[cfg(unix)]
-    let terminate = async {
-        if let Ok(mut signal) = signal::unix::signal(signal::unix::SignalKind::terminate()) {
-            signal.recv().await;
-        } else {
-            std::future::pending::<()>().await;
+    let mut sigterm = signal::unix::signal(signal::unix::SignalKind::terminate())?;
+
+    let shutdown_signal = async move {
+        let ctrl_c = async {
+            if let Err(e) = signal::ctrl_c().await {
+                tracing::error!("Failed to install Ctrl+C handler: {}", e);
+                std::future::pending::<()>().await;
+            }
+        };
+
+        #[cfg(unix)]
+        let terminate = async {
+            sigterm.recv().await;
+        };
+
+        #[cfg(not(unix))]
+        let terminate = std::future::pending::<()>();
+
+        tokio::select! {
+            () = ctrl_c => {
+                tracing::info!("Received Ctrl-C (SIGINT), initiating graceful shutdown");
+            },
+            () = terminate => {
+                tracing::info!("Received SIGTERM, initiating graceful shutdown");
+            },
         }
     };
 
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
+    // Start serving with graceful shutdown
+    axum::serve(listener, app).with_graceful_shutdown(shutdown_signal).await?;
 
-    tokio::select! {
-        () = ctrl_c => {
-            info!("Received Ctrl-C (SIGINT), initiating graceful shutdown");
-        },
-        () = terminate => {
-            info!("Received SIGTERM, initiating graceful shutdown");
-        },
-    }
+    info!("Server shutdown completed gracefully.");
+    Ok(())
 }
