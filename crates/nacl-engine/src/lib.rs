@@ -743,15 +743,24 @@ mod tests {
     async fn test_nacl_engine_apply_plan_success() {
         let executor = std::sync::Arc::new(MockDdlExecutor);
         let engine = NaclExecutor::new(executor);
-        let result = engine.apply_plan("tenant_test", "CREATE TABLE valid;").await;
+        let result = engine
+            .apply_plan(
+                "tenant_test",
+                "CREATE TABLE valid;",
+                nacl_sal::auth::SreAdminToken::bypass_for_cli(),
+            )
+            .await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
-    async fn test_nacl_engine_apply_plan_failure() {
-        let executor = std::sync::Arc::new(MockDdlExecutor);
-        let engine = NaclExecutor::new(executor);
-        let result = engine.apply_plan("tenant_test", "FAIL").await;
+    async fn test_nacl_executor_rollback() {
+        let mock_exec = std::sync::Arc::new(MockDdlExecutor);
+        let engine = NaclExecutor::new(mock_exec);
+
+        let result = engine
+            .apply_plan("tenant_test", "FAIL", nacl_sal::auth::SreAdminToken::bypass_for_cli())
+            .await;
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Nacl Governance Gateway triggered rollback"));
     }

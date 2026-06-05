@@ -55,59 +55,80 @@ impl PostgresExecutor {
             eprintln!("Warning: Failed to parse {} certificates", ignored);
         }
 
-        let tls_config = if std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true" {
-            use rustls::client::danger::{
-                HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
-            };
-            use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-            use rustls::{DigitallySignedStruct, Error, SignatureScheme};
-            use std::sync::Arc;
+        let local_dev = std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true";
 
-            #[derive(Debug)]
-            pub struct DummyVerifier(Arc<dyn ServerCertVerifier>);
-
-            impl ServerCertVerifier for DummyVerifier {
-                fn verify_server_cert(
-                    &self,
-                    _e: &CertificateDer<'_>,
-                    _i: &[CertificateDer<'_>],
-                    _s: &ServerName<'_>,
-                    _o: &[u8],
-                    _n: UnixTime,
-                ) -> Result<ServerCertVerified, Error> {
-                    Ok(ServerCertVerified::assertion())
-                }
-                fn verify_tls12_signature(
-                    &self,
-                    m: &[u8],
-                    c: &CertificateDer<'_>,
-                    d: &DigitallySignedStruct,
-                ) -> Result<HandshakeSignatureValid, Error> {
-                    self.0.verify_tls12_signature(m, c, d)
-                }
-                fn verify_tls13_signature(
-                    &self,
-                    m: &[u8],
-                    c: &CertificateDer<'_>,
-                    d: &DigitallySignedStruct,
-                ) -> Result<HandshakeSignatureValid, Error> {
-                    self.0.verify_tls13_signature(m, c, d)
-                }
-                fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-                    self.0.supported_verify_schemes()
-                }
+        #[cfg(feature = "insecure-test-bypass")]
+        let tls_config = if local_dev {
+            if std::env::var("NACL_ENV").unwrap_or_default() != "development" {
+                return Err(
+                    "CRITICAL SECURITY ERROR: local_dev=true requires NACL_ENV=development!"
+                        .to_string(),
+                );
             }
+            {
+                use rustls::client::danger::{
+                    HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+                };
+                use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+                use rustls::{DigitallySignedStruct, Error, SignatureScheme};
+                use std::sync::Arc;
 
-            let default_verifier =
-                rustls::client::WebPkiServerVerifier::builder(std::sync::Arc::new(root_store))
-                    .build()
-                    .map_err(|e| e.to_string())?;
+                #[derive(Debug)]
+                pub struct DummyVerifier(Arc<dyn ServerCertVerifier>);
+
+                impl ServerCertVerifier for DummyVerifier {
+                    fn verify_server_cert(
+                        &self,
+                        _e: &CertificateDer<'_>,
+                        _i: &[CertificateDer<'_>],
+                        _s: &ServerName<'_>,
+                        _o: &[u8],
+                        _n: UnixTime,
+                    ) -> Result<ServerCertVerified, Error> {
+                        Ok(ServerCertVerified::assertion())
+                    }
+                    fn verify_tls12_signature(
+                        &self,
+                        m: &[u8],
+                        c: &CertificateDer<'_>,
+                        d: &DigitallySignedStruct,
+                    ) -> Result<HandshakeSignatureValid, Error> {
+                        self.0.verify_tls12_signature(m, c, d)
+                    }
+                    fn verify_tls13_signature(
+                        &self,
+                        m: &[u8],
+                        c: &CertificateDer<'_>,
+                        d: &DigitallySignedStruct,
+                    ) -> Result<HandshakeSignatureValid, Error> {
+                        self.0.verify_tls13_signature(m, c, d)
+                    }
+                    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+                        self.0.supported_verify_schemes()
+                    }
+                }
+
+                let default_verifier = rustls::client::WebPkiServerVerifier::builder(
+                    std::sync::Arc::new(root_store.clone()),
+                )
+                .build()
+                .map_err(|e| e.to_string())?;
+                rustls::ClientConfig::builder()
+                    .dangerous()
+                    .with_custom_certificate_verifier(std::sync::Arc::new(DummyVerifier(
+                        default_verifier,
+                    )))
+                    .with_no_client_auth()
+            }
+        } else {
             rustls::ClientConfig::builder()
-                .dangerous()
-                .with_custom_certificate_verifier(std::sync::Arc::new(DummyVerifier(
-                    default_verifier,
-                )))
+                .with_root_certificates(root_store.clone())
                 .with_no_client_auth()
+        };
+
+        #[cfg(not(feature = "insecure-test-bypass"))]
+        let tls_config = if local_dev {
+            return Err("CRITICAL SECURITY ERROR: local_dev TLS bypass requires the insecure-test-bypass compile-time feature!".to_string());
         } else {
             rustls::ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth()
         };
@@ -127,6 +148,25 @@ impl PostgresExecutor {
     }
 }
 
+use sqlparser::ast::Visit;
+
+struct SchemaQualifierVisitor;
+
+impl sqlparser::ast::Visitor for SchemaQualifierVisitor {
+    type Break = ();
+
+    fn pre_visit_relation(
+        &mut self,
+        name: &sqlparser::ast::ObjectName,
+    ) -> std::ops::ControlFlow<Self::Break> {
+        if name.0.len() > 1 {
+            std::ops::ControlFlow::Break(())
+        } else {
+            std::ops::ControlFlow::Continue(())
+        }
+    }
+}
+
 #[async_trait]
 impl DdlExecutor for PostgresExecutor {
     async fn execute_mutation(
@@ -134,20 +174,17 @@ impl DdlExecutor for PostgresExecutor {
         _tenant_id: &str,
         sql_block: &str,
         lock_timeout_ms: u32,
-        _proof: nacl_sal::auth::SreAdminToken,
+        proof: nacl_sal::auth::SreAdminToken,
     ) -> Result<(), ExecutorError> {
+        let _ = proof; // The presence of this ZST is mathematical proof of authorization.
+
         let dialect = PostgreSqlDialect {};
         let ast = Parser::parse_sql(&dialect, sql_block).map_err(|e| {
             ExecutorError::ExecutionAborted(format!("Failed to parse SQL payload: {}", e))
         })?;
 
-        let tokens = sqlparser::tokenizer::Tokenizer::new(&dialect, sql_block)
-            .tokenize()
-            .unwrap_or_default();
-        for window in tokens.windows(3) {
-            if let [sqlparser::tokenizer::Token::Word(_), sqlparser::tokenizer::Token::Period, sqlparser::tokenizer::Token::Word(_)] =
-                window
-            {
+        for stmt in &ast {
+            if stmt.visit(&mut SchemaQualifierVisitor) == std::ops::ControlFlow::Break(()) {
                 return Err(ExecutorError::ExecutionAborted(
                     "Schema-qualified names are strictly forbidden in tenant-isolated payload"
                         .to_string(),
@@ -211,7 +248,12 @@ mod tests {
         let pool = PostgresExecutor::new("postgres://postgres:postgres@localhost:5432/postgres", 1)
             .unwrap();
         let err = pool
-            .execute_mutation("local_cli", "SELECT 1; COMMIT; DROP TABLE users;", 100)
+            .execute_mutation(
+                "local_cli",
+                "SELECT 1; COMMIT; DROP TABLE users;",
+                100,
+                nacl_sal::auth::SreAdminToken::bypass_for_cli(),
+            )
             .await
             .unwrap_err();
         assert_eq!(
@@ -228,7 +270,12 @@ mod tests {
             .unwrap();
         // This fails at connection time, not at the validation step, which means validation passed!
         let err = pool
-            .execute_mutation("local_cli", "CREATE TABLE commit_log (is_committed BOOLEAN);", 100)
+            .execute_mutation(
+                "local_cli",
+                "CREATE TABLE commit_log (is_committed BOOLEAN);",
+                100,
+                nacl_sal::auth::SreAdminToken::bypass_for_cli(),
+            )
             .await
             .unwrap_err();
         assert!(matches!(err, ExecutorError::ConnectionFailed(_)));

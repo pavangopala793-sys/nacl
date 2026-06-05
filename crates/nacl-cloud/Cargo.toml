@@ -20,11 +20,13 @@ async-trait = "0.1"
 tower = { version = "0.5", features = ["limit", "timeout", "load-shed"] }
 tokio-util = { version = "0.7.18", features = ["rt"] }
 deadpool-postgres = "0.14.1"
-sqlparser = "0.62.0"
+sqlparser = { version = "0.62.0", features = ["visitor"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 rustls-native-certs = "0.8"
 tokio-postgres-rustls = "0.13.0"
 
+[features]
+insecure-test-bypass = ["nacl-sal/insecure-test-bypass"]
 
 [lints]
 workspace = true

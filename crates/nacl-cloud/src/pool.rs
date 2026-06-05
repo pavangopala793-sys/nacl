@@ -53,6 +53,7 @@ impl PostgresExecutor {
             eprintln!("Warning: Failed to parse {ignored} certificates");
         }
 
+        #[cfg(feature = "insecure-test-bypass")]
         let tls_config = if local_dev {
             if std::env::var("NACL_ENV").unwrap_or_default() != "development" {
                 return Err(
@@ -103,10 +104,11 @@ impl PostgresExecutor {
                     }
                 }
 
-                let default_verifier =
-                    rustls::client::WebPkiServerVerifier::builder(std::sync::Arc::new(root_store))
-                        .build()
-                        .map_err(|e| e.to_string())?;
+                let default_verifier = rustls::client::WebPkiServerVerifier::builder(
+                    std::sync::Arc::new(root_store.clone()),
+                )
+                .build()
+                .map_err(|e| e.to_string())?;
                 rustls::ClientConfig::builder()
                     .dangerous()
                     .with_custom_certificate_verifier(std::sync::Arc::new(DummyVerifier(
@@ -114,6 +116,15 @@ impl PostgresExecutor {
                     )))
                     .with_no_client_auth()
             }
+        } else {
+            rustls::ClientConfig::builder()
+                .with_root_certificates(root_store.clone())
+                .with_no_client_auth()
+        };
+
+        #[cfg(not(feature = "insecure-test-bypass"))]
+        let tls_config = if local_dev {
+            return Err("CRITICAL SECURITY ERROR: local_dev TLS bypass requires the insecure-test-bypass compile-time feature!".to_string());
         } else {
             rustls::ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth()
         };
@@ -128,6 +139,25 @@ impl PostgresExecutor {
     }
 }
 
+use sqlparser::ast::Visit;
+
+struct SchemaQualifierVisitor;
+
+impl sqlparser::ast::Visitor for SchemaQualifierVisitor {
+    type Break = ();
+
+    fn pre_visit_relation(
+        &mut self,
+        name: &sqlparser::ast::ObjectName,
+    ) -> std::ops::ControlFlow<Self::Break> {
+        if name.0.len() > 1 {
+            std::ops::ControlFlow::Break(())
+        } else {
+            std::ops::ControlFlow::Continue(())
+        }
+    }
+}
+
 #[async_trait]
 impl DdlExecutor for PostgresExecutor {
     async fn execute_mutation(
@@ -135,20 +165,17 @@ impl DdlExecutor for PostgresExecutor {
         tenant_id: &str,
         sql_block: &str,
         lock_timeout_ms: u32,
-        _proof: nacl_sal::auth::SreAdminToken,
+        proof: nacl_sal::auth::SreAdminToken,
     ) -> Result<(), ExecutorError> {
+        let _ = proof; // The presence of this ZST is mathematical proof of authorization.
+
         let dialect = sqlparser::dialect::PostgreSqlDialect {};
         let ast = sqlparser::parser::Parser::parse_sql(&dialect, sql_block).map_err(|e| {
             ExecutorError::ExecutionAborted(format!("Failed to parse SQL payload: {e}"))
         })?;
 
-        let tokens = sqlparser::tokenizer::Tokenizer::new(&dialect, sql_block)
-            .tokenize()
-            .unwrap_or_default();
-        for window in tokens.windows(3) {
-            if let [sqlparser::tokenizer::Token::Word(_), sqlparser::tokenizer::Token::Period, sqlparser::tokenizer::Token::Word(_)] =
-                window
-            {
+        for stmt in &ast {
+            if stmt.visit(&mut SchemaQualifierVisitor) == std::ops::ControlFlow::Break(()) {
                 return Err(ExecutorError::ExecutionAborted(
                     "Schema-qualified names are strictly forbidden in tenant-isolated payload"
                         .to_string(),

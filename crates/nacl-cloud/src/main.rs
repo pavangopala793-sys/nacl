@@ -227,6 +227,14 @@ async fn handle_apply(
         let _guard = permit;
         let bypass =
             nacl_engine::scheduler::BreakGlassScheduler::extract_bypass_tag(&payload.schema_infra);
+        if bypass.is_some() {
+            tracing::warn!(
+                audit_event = "BREAKGLASS_BYPASS",
+                execution_id = %execution_id_for_task,
+                environment = %environment_for_task,
+                "Emergency break-glass bypass tag detected in schema payload."
+            );
+        }
         let lineage_epoch_hash =
             trusted_ledger.epochs.last().map_or("genesis", |e| e.schema_hash.as_str());
         let canonical_payload = format!(
@@ -459,6 +467,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                     nacl_engine::scheduler::BreakGlassScheduler::extract_bypass_tag(
                                         &payload.schema_infra,
                                     );
+                                if bypass.is_some() {
+                                    tracing::warn!(
+                                        audit_event = "BREAKGLASS_BYPASS",
+                                        execution_id = %payload.execution_id,
+                                        environment = %payload.environment,
+                                        "Emergency break-glass bypass tag detected in schema payload during recovery."
+                                    );
+                                }
                                 let lineage_epoch_hash = trusted_ledger_for_recovery
                                     .epochs
                                     .last()
@@ -515,7 +531,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                             .send((
                                                 safe_payload,
                                                 exec_id,
-                                                nacl_sal::auth::SreAdminToken::bypass_for_cli(),
+                                                nacl_sal::auth::SreAdminToken::system_recovery_mint(
+                                                ),
                                             ))
                                             .await
                                             .ok();
