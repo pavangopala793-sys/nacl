@@ -232,9 +232,9 @@ async fn handle_apply(
                 audit_event = "BREAKGLASS_BYPASS",
                 execution_id = %execution_id_for_task,
                 environment = %environment_for_task,
-                actor = %payload.signatures.first().map(|s| s.0.as_str()).unwrap_or("unknown"),
+                actor = %payload.signatures.first().map_or("unknown", |s| s.0.as_str()),
                 justification = "Emergency break-glass bypass tag detected",
-                signature = %payload.signatures.first().map(|s| s.1.as_str()).unwrap_or("unknown"),
+                signature = %payload.signatures.first().map_or("unknown", |s| s.1.as_str()),
                 timestamp = %expires_at_for_task,
                 "Emergency break-glass bypass tag detected in schema payload."
             );
@@ -476,9 +476,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                         audit_event = "BREAKGLASS_BYPASS",
                                         execution_id = %payload.execution_id,
                                         environment = %payload.environment,
-                                        actor = %payload.signatures.first().map(|s| s.0.as_str()).unwrap_or("unknown"),
+                                        actor = %payload.signatures.first().map_or("unknown", |s| s.0.as_str()),
                                         justification = "Emergency break-glass bypass tag detected",
-                                        signature = %payload.signatures.first().map(|s| s.1.as_str()).unwrap_or("unknown"),
+                                        signature = %payload.signatures.first().map_or("unknown", |s| s.1.as_str()),
                                         timestamp = %payload.expires_at,
                                         "Emergency break-glass bypass tag detected in schema payload during recovery."
                                     );
@@ -544,9 +544,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                             iss: "system".into(),
                                             aud: "system".into(),
                                         };
-                                        let proof =
+                                        let Some(proof) =
                                             nacl_sal::auth::SreAdminToken::verify_and_mint(&claims)
-                                                .unwrap();
+                                        else {
+                                            tracing::error!(
+                                                "CRITICAL: Failed to mint recovery SreAdminToken!"
+                                            );
+                                            return;
+                                        };
                                         ddl_tx_for_recovery
                                             .send((safe_payload, exec_id, proof))
                                             .await

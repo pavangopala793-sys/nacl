@@ -275,8 +275,8 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
         iss: "local".into(),
         aud: "local".into(),
     };
-    let token =
-        nacl_sal::auth::SreAdminToken::verify_and_mint(&claims).expect("Failed to mint cli token");
+    let token = nacl_sal::auth::SreAdminToken::verify_and_mint(&claims)
+        .ok_or("Failed to mint cli token")?;
     match nacl.apply_plan("local_cli", &sql, token).await {
         Ok(()) => {
             println!(
