@@ -17,6 +17,7 @@ use tokio_util::task::TaskTracker;
 use tracing::{info, Level};
 use tracing_subscriber::FmtSubscriber;
 
+pub mod auth;
 mod pool;
 
 fn is_valid_identifier(s: &str) -> bool {
@@ -139,6 +140,7 @@ struct ApplyRequest {
 async fn handle_plan(
     State(state): State<AppState>,
     validated_headers: ValidatedHeaders,
+    _agent_token: auth::AgentExtracted,
     Json(payload): Json<PlanRequest>,
 ) -> Result<Response, (StatusCode, &'static str)> {
     let permit = state
@@ -190,6 +192,7 @@ async fn handle_plan(
 async fn handle_apply(
     State(state): State<AppState>,
     validated_headers: ValidatedHeaders,
+    sre_token: auth::SreAdminExtracted,
     Json(payload): Json<ApplyRequest>,
 ) -> Result<Response, (StatusCode, &'static str)> {
     if payload.signatures.len() > 10 {
@@ -313,7 +316,8 @@ async fn handle_apply(
         return Err((StatusCode::INTERNAL_SERVER_ERROR, "Outbox unavailable"));
     }
 
-    if let Err(e) = state.ddl_tx.try_send((outbox_payload, validated_headers.execution_id.clone()))
+    if let Err(e) =
+        state.ddl_tx.try_send((outbox_payload, validated_headers.execution_id.clone(), sre_token.0))
     {
         tracing::error!("Failed to journal DDL execution (Queue Full or Closed): {}", e);
         let _ = tokio::fs::remove_file(&outbox_path).await;
@@ -329,7 +333,7 @@ async fn handle_apply(
 #[derive(Clone)]
 struct AppState {
     cpu_semaphore: Arc<Semaphore>,
-    ddl_tx: tokio::sync::mpsc::Sender<(OutboxPayload, String)>,
+    ddl_tx: tokio::sync::mpsc::Sender<(OutboxPayload, String, nacl_sal::auth::SreAdminToken)>,
     trusted_ledger: Arc<nacl_engine::LineageLedger>,
     db_pool: Arc<pool::PostgresExecutor>,
     api_token: String,
@@ -371,7 +375,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         return Err("CRITICAL: Failed to parse trusted schema.lineage.json configuration".into());
     };
 
-    let (ddl_tx, mut ddl_rx) = tokio::sync::mpsc::channel::<(OutboxPayload, String)>(1024);
+    let (ddl_tx, mut ddl_rx) =
+        tokio::sync::mpsc::channel::<(OutboxPayload, String, nacl_sal::auth::SreAdminToken)>(1024);
     let tracker = TaskTracker::new();
 
     let dsn = if let Ok(val) = std::env::var("DATABASE_URL") {
@@ -390,10 +395,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let nacl_executor = std::sync::Arc::new(nacl_engine::NaclExecutor::new(executor.clone()));
 
     tracker.spawn(async move {
-        while let Some((payload, execution_id)) = ddl_rx.recv().await {
+        while let Some((payload, execution_id, token)) = ddl_rx.recv().await {
             let nacl_executor_bg = nacl_executor.clone();
             let res = tokio::spawn(async move {
-                nacl_executor_bg.apply_plan(&payload.environment, &payload.sql).await
+                nacl_executor_bg.apply_plan(&payload.environment, &payload.sql, token).await
             })
             .await;
 
@@ -505,8 +510,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                         let mut safe_payload = payload;
                                         safe_payload.sql = regenerated_sql;
                                         let exec_id = safe_payload.execution_id.clone();
+                                        // During recovery we bypass SRE token since signature is verified
                                         ddl_tx_for_recovery
-                                            .send((safe_payload, exec_id))
+                                            .send((
+                                                safe_payload,
+                                                exec_id,
+                                                nacl_sal::auth::SreAdminToken::bypass_for_cli(),
+                                            ))
                                             .await
                                             .ok();
                                     } else {

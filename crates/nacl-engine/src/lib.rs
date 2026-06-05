@@ -46,10 +46,15 @@ impl NaclExecutor {
     }
 
     /// Receives the generated AST plan, compiles it to Dialect, and fires to physical storage.
-    pub async fn apply_plan(&self, tenant_id: &str, compiled_sql: &str) -> Result<(), String> {
+    pub async fn apply_plan(
+        &self,
+        tenant_id: &str,
+        compiled_sql: &str,
+        proof: nacl_sal::auth::SreAdminToken,
+    ) -> Result<(), String> {
         // Enforce the 2000ms (2-second) standard constraint mandated by the PRD
         self.executor
-            .execute_mutation(tenant_id, compiled_sql, 2000)
+            .execute_mutation(tenant_id, compiled_sql, 2000, proof)
             .await
             .map_err(|e| format!("Nacl Governance Gateway triggered rollback: {e:?}"))?;
 
@@ -724,6 +729,7 @@ mod tests {
             _tenant_id: &str,
             sql_block: &str,
             lock_timeout_ms: u32,
+            _proof: nacl_sal::auth::SreAdminToken,
         ) -> Result<(), ExecutorError> {
             if sql_block == "FAIL" {
                 return Err(ExecutorError::ExecutionAborted("Simulated failure".to_string()));

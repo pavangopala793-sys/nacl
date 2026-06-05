@@ -134,6 +134,7 @@ impl DdlExecutor for PostgresExecutor {
         _tenant_id: &str,
         sql_block: &str,
         lock_timeout_ms: u32,
+        _proof: nacl_sal::auth::SreAdminToken,
     ) -> Result<(), ExecutorError> {
         let dialect = PostgreSqlDialect {};
         let ast = Parser::parse_sql(&dialect, sql_block).map_err(|e| {

@@ -12,4 +12,6 @@ workspace = true
 [dependencies]
 thiserror = "2.0.18"
 async-trait = "0.1.89"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 

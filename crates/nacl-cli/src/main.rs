@@ -266,7 +266,8 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     let nacl = nacl_engine::NaclExecutor::new(Arc::new(executor));
 
     // 4. Execute the DAG safely over the network boundary
-    match nacl.apply_plan("local_cli", &sql).await {
+    match nacl.apply_plan("local_cli", &sql, nacl_sal::auth::SreAdminToken::bypass_for_cli()).await
+    {
         Ok(()) => {
             println!(
                 "{}",

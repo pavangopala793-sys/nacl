@@ -13,6 +13,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+jsonwebtoken = "9.3.0"
 nacl-engine = { path = "../nacl-engine" }
 nacl-sal = { path = "../nacl-sal" }
 async-trait = "0.1"
