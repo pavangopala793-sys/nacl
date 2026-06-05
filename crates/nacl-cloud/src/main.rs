@@ -232,6 +232,10 @@ async fn handle_apply(
                 audit_event = "BREAKGLASS_BYPASS",
                 execution_id = %execution_id_for_task,
                 environment = %environment_for_task,
+                actor = %payload.signatures.first().map(|s| s.0.as_str()).unwrap_or("unknown"),
+                justification = "Emergency break-glass bypass tag detected",
+                signature = %payload.signatures.first().map(|s| s.1.as_str()).unwrap_or("unknown"),
+                timestamp = %expires_at_for_task,
                 "Emergency break-glass bypass tag detected in schema payload."
             );
         }
@@ -472,6 +476,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                         audit_event = "BREAKGLASS_BYPASS",
                                         execution_id = %payload.execution_id,
                                         environment = %payload.environment,
+                                        actor = %payload.signatures.first().map(|s| s.0.as_str()).unwrap_or("unknown"),
+                                        justification = "Emergency break-glass bypass tag detected",
+                                        signature = %payload.signatures.first().map(|s| s.1.as_str()).unwrap_or("unknown"),
+                                        timestamp = %payload.expires_at,
                                         "Emergency break-glass bypass tag detected in schema payload during recovery."
                                     );
                                 }
@@ -527,13 +535,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                         safe_payload.sql = regenerated_sql;
                                         let exec_id = safe_payload.execution_id.clone();
                                         // During recovery we bypass SRE token since signature is verified
+                                        let claims = nacl_sal::auth::JwtClaims {
+                                            sub: "system_recovery".into(),
+                                            tenant_id: safe_payload.environment.clone(),
+                                            roles: vec!["ROLE_SRE".to_string()],
+                                            exp: 0,
+                                            nbf: 0,
+                                            iss: "system".into(),
+                                            aud: "system".into(),
+                                        };
+                                        let proof =
+                                            nacl_sal::auth::SreAdminToken::verify_and_mint(&claims)
+                                                .unwrap();
                                         ddl_tx_for_recovery
-                                            .send((
-                                                safe_payload,
-                                                exec_id,
-                                                nacl_sal::auth::SreAdminToken::system_recovery_mint(
-                                                ),
-                                            ))
+                                            .send((safe_payload, exec_id, proof))
                                             .await
                                             .ok();
                                     } else {

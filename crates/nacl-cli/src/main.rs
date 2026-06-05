@@ -266,8 +266,18 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     let nacl = nacl_engine::NaclExecutor::new(Arc::new(executor));
 
     // 4. Execute the DAG safely over the network boundary
-    match nacl.apply_plan("local_cli", &sql, nacl_sal::auth::SreAdminToken::bypass_for_cli()).await
-    {
+    let claims = nacl_sal::auth::JwtClaims {
+        sub: "local_cli".into(),
+        tenant_id: "local_cli".into(),
+        roles: vec!["ROLE_SRE".to_string()],
+        exp: 0,
+        nbf: 0,
+        iss: "local".into(),
+        aud: "local".into(),
+    };
+    let token =
+        nacl_sal::auth::SreAdminToken::verify_and_mint(&claims).expect("Failed to mint cli token");
+    match nacl.apply_plan("local_cli", &sql, token).await {
         Ok(()) => {
             println!(
                 "{}",

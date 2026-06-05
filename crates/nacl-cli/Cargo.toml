@@ -9,12 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[features]
-insecure-test-bypass = ["nacl-sal/insecure-test-bypass"]
-
 [dependencies]
 nacl-engine = { path = "../nacl-engine" }
-nacl-sal = { path = "../nacl-sal", features = ["insecure-test-bypass"] }
+nacl-sal = { path = "../nacl-sal" }
 tokio = { workspace = true }
 clap = { workspace = true }
 sqlx = { workspace = true }
@@ -32,4 +29,4 @@ tokio-postgres-rustls = "0.13.0"
 tokio-util = "0.7.18"
 
 [dev-dependencies]
-nacl-sal = { path = "../nacl-sal", features = ["insecure-test-bypass"] }
+nacl-sal = { path = "../nacl-sal" }

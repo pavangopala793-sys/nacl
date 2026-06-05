@@ -739,17 +739,25 @@ mod tests {
         }
     }
 
+    fn test_sre_token() -> nacl_sal::auth::SreAdminToken {
+        let claims = nacl_sal::auth::JwtClaims {
+            sub: "test".into(),
+            tenant_id: "test".into(),
+            roles: vec!["ROLE_SRE".to_string()],
+            exp: 0,
+            nbf: 0,
+            iss: "test".into(),
+            aud: "test".into(),
+        };
+        nacl_sal::auth::SreAdminToken::verify_and_mint(&claims).unwrap()
+    }
+
     #[tokio::test]
     async fn test_nacl_engine_apply_plan_success() {
         let executor = std::sync::Arc::new(MockDdlExecutor);
         let engine = NaclExecutor::new(executor);
-        let result = engine
-            .apply_plan(
-                "tenant_test",
-                "CREATE TABLE valid;",
-                nacl_sal::auth::SreAdminToken::bypass_for_cli(),
-            )
-            .await;
+        let result =
+            engine.apply_plan("tenant_test", "CREATE TABLE valid;", test_sre_token()).await;
         assert!(result.is_ok());
     }
 
@@ -758,9 +766,7 @@ mod tests {
         let mock_exec = std::sync::Arc::new(MockDdlExecutor);
         let engine = NaclExecutor::new(mock_exec);
 
-        let result = engine
-            .apply_plan("tenant_test", "FAIL", nacl_sal::auth::SreAdminToken::bypass_for_cli())
-            .await;
+        let result = engine.apply_plan("tenant_test", "FAIL", test_sre_token()).await;
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Nacl Governance Gateway triggered rollback"));
     }

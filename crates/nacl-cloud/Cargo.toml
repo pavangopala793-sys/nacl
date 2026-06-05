@@ -25,8 +25,5 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "logg
 rustls-native-certs = "0.8"
 tokio-postgres-rustls = "0.13.0"
 
-[features]
-insecure-test-bypass = ["nacl-sal/insecure-test-bypass"]
-
 [lints]
 workspace = true

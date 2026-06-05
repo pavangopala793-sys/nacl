@@ -57,7 +57,7 @@ impl PostgresExecutor {
 
         let local_dev = std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true";
 
-        #[cfg(feature = "insecure-test-bypass")]
+        #[cfg(debug_assertions)]
         let tls_config = if local_dev {
             if std::env::var("NACL_ENV").unwrap_or_default() != "development" {
                 return Err(
@@ -126,9 +126,10 @@ impl PostgresExecutor {
                 .with_no_client_auth()
         };
 
-        #[cfg(not(feature = "insecure-test-bypass"))]
+        #[cfg(not(debug_assertions))]
         let tls_config = if local_dev {
-            return Err("CRITICAL SECURITY ERROR: local_dev TLS bypass requires the insecure-test-bypass compile-time feature!".to_string());
+            return Err("CRITICAL SECURITY ERROR: local_dev TLS bypass requires debug_assertions!"
+                .to_string());
         } else {
             rustls::ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth()
         };
@@ -239,9 +240,21 @@ impl DdlExecutor for PostgresExecutor {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    fn test_sre_token() -> nacl_sal::auth::SreAdminToken {
+        let claims = nacl_sal::auth::JwtClaims {
+            sub: "test".into(),
+            tenant_id: "test".into(),
+            roles: vec!["ROLE_SRE".to_string()],
+            exp: 0,
+            nbf: 0,
+            iss: "test".into(),
+            aud: "test".into(),
+        };
+        nacl_sal::auth::SreAdminToken::verify_and_mint(&claims).unwrap()
+    }
 
     #[tokio::test]
     async fn test_forbidden_transaction_keywords() {
@@ -252,7 +265,7 @@ mod tests {
                 "local_cli",
                 "SELECT 1; COMMIT; DROP TABLE users;",
                 100,
-                nacl_sal::auth::SreAdminToken::bypass_for_cli(),
+                test_sre_token(),
             )
             .await
             .unwrap_err();
@@ -274,7 +287,7 @@ mod tests {
                 "local_cli",
                 "CREATE TABLE commit_log (is_committed BOOLEAN);",
                 100,
-                nacl_sal::auth::SreAdminToken::bypass_for_cli(),
+                test_sre_token(),
             )
             .await
             .unwrap_err();

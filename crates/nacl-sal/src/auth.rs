@@ -27,10 +27,6 @@ impl AgentToken {
             None
         }
     }
-    #[cfg(feature = "insecure-test-bypass")]
-    pub const fn bypass_for_cli() -> Self {
-        Self(())
-    }
 }
 
 impl SreAdminToken {
@@ -40,14 +36,5 @@ impl SreAdminToken {
         } else {
             None
         }
-    }
-    #[cfg(feature = "insecure-test-bypass")]
-    pub const fn bypass_for_cli() -> Self {
-        Self(())
-    }
-
-    /// ONLY to be used by the system during recovery of cryptographically verified ledgers.
-    pub const fn system_recovery_mint() -> Self {
-        Self(())
     }
 }

@@ -24,4 +24,4 @@ tempfile = "3.27.0"
 [dev-dependencies]
 async-trait = "0.1.89"
 tokio.workspace = true
-nacl-sal = { path = "../nacl-sal", features = ["insecure-test-bypass"] }
+nacl-sal = { path = "../nacl-sal" }

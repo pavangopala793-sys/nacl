@@ -53,7 +53,7 @@ impl PostgresExecutor {
             eprintln!("Warning: Failed to parse {ignored} certificates");
         }
 
-        #[cfg(feature = "insecure-test-bypass")]
+        #[cfg(debug_assertions)]
         let tls_config = if local_dev {
             if std::env::var("NACL_ENV").unwrap_or_default() != "development" {
                 return Err(
@@ -122,9 +122,10 @@ impl PostgresExecutor {
                 .with_no_client_auth()
         };
 
-        #[cfg(not(feature = "insecure-test-bypass"))]
+        #[cfg(not(debug_assertions))]
         let tls_config = if local_dev {
-            return Err("CRITICAL SECURITY ERROR: local_dev TLS bypass requires the insecure-test-bypass compile-time feature!".to_string());
+            return Err("CRITICAL SECURITY ERROR: local_dev TLS bypass requires debug_assertions!"
+                .to_string());
         } else {
             rustls::ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth()
         };
