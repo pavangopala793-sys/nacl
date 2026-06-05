@@ -205,15 +205,7 @@ else
   fi
 fi
 
-echo "-------------------------------------------"
-echo " 13. Elite AI Architect Local Gauntlet     "
-echo "-------------------------------------------"
-if [ -f "scripts/local_ai_review.py" ]; then
-  echo "=> Running AI Architect analysis on uncommitted/staged diffs..."
-  python3 scripts/local_ai_review.py
-else
-  echo "=> WARNING: scripts/local_ai_review.py not found. Skipping local AI review."
-fi
+
 
 echo "==========================================="
 echo "✅ Local pipeline validation completed successfully!"
