@@ -1,0 +1,17 @@
+[package]
+name = "nacl-cloud"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+axum = "0.7"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["json"] }
+
+
+[lints]
+workspace = true

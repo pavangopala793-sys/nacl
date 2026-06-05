@@ -86,12 +86,10 @@ def main():
     file_snapshot = read_changed_file_snapshot(files)
 
     context = ""
-    if os.path.exists("gravitan_knowledge_graph.json"):
-        with open("gravitan_knowledge_graph.json", "r") as f:
-            context += "<knowledge_graph><![CDATA[\n" + cdata(f.read()) + "\n]]></knowledge_graph>\n"
     if os.path.exists("gravitan_files_purpose_and_map.md"):
-        with open("gravitan_files_purpose_and_map.md", "r") as f:
-            context += "<architecture_map><![CDATA[\n" + cdata(f.read()) + "\n]]></architecture_map>\n"
+        with open("gravitan_files_purpose_and_map.md", "r", encoding="utf-8") as f:
+            # We truncate to 500k characters so it doesn't blow up the API limit
+            context += "<architecture_map><![CDATA[\n" + cdata(f.read()[:500000]) + "\n]]></architecture_map>\n"
 
     prompt = f"""
     You are an elite, top-tier Rust architect and ruthless security reviewer.
