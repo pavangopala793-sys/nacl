@@ -12,7 +12,10 @@ pub struct AppState {
 }
 
 pub struct SreAdminExtracted(pub SreAdminToken);
-pub struct AgentExtracted(pub AgentToken);
+pub struct AgentExtracted {
+    pub token: AgentToken,
+    pub claims: JwtClaims,
+}
 
 #[async_trait]
 impl<S> FromRequestParts<S> for SreAdminExtracted
@@ -33,7 +36,9 @@ where
         }
         let token = &auth_header[7..];
 
-        let decoding_key = DecodingKey::from_secret("test_secret".as_ref());
+        let secret = std::env::var("API_TOKEN")
+            .unwrap_or_else(|_| "dummy-secret-token-for-local-dev-only-32bytes+".to_string());
+        let decoding_key = DecodingKey::from_secret(secret.as_bytes());
 
         let mut validation = Validation::new(Algorithm::HS256);
         validation.validate_exp = true;
@@ -69,7 +74,9 @@ where
         }
         let token = &auth_header[7..];
 
-        let decoding_key = DecodingKey::from_secret("test_secret".as_ref());
+        let secret = std::env::var("API_TOKEN")
+            .unwrap_or_else(|_| "dummy-secret-token-for-local-dev-only-32bytes+".to_string());
+        let decoding_key = DecodingKey::from_secret(secret.as_bytes());
 
         let mut validation = Validation::new(Algorithm::HS256);
         validation.validate_exp = true;
@@ -82,6 +89,6 @@ where
         let zst = AgentToken::verify_and_mint(&token_data.claims)
             .ok_or((StatusCode::FORBIDDEN, "Privilege Escalation Denied: Agent Role Required"))?;
 
-        Ok(Self(zst))
+        Ok(Self { token: zst, claims: token_data.claims })
     }
 }

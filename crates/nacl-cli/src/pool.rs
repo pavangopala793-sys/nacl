@@ -245,16 +245,7 @@ mod tests {
     use super::*;
 
     fn test_sre_token() -> nacl_sal::auth::SreAdminToken {
-        let claims = nacl_sal::auth::JwtClaims {
-            sub: "test".into(),
-            tenant_id: "test".into(),
-            roles: vec!["ROLE_SRE".to_string()],
-            exp: 0,
-            nbf: 0,
-            iss: "test".into(),
-            aud: "test".into(),
-        };
-        nacl_sal::auth::SreAdminToken::verify_and_mint(&claims).unwrap()
+        nacl_sal::auth::SreAdminToken::forge_for_local_sandbox_only()
     }
 
     #[tokio::test]

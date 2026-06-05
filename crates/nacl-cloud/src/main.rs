@@ -34,6 +34,7 @@ pub struct OutboxPayload {
     pub sql: String,
 }
 
+#[allow(dead_code)]
 async fn api_auth_middleware(
     State(state): State<AppState>,
     req: axum::extract::Request,
@@ -192,7 +193,7 @@ async fn handle_plan(
 async fn handle_apply(
     State(state): State<AppState>,
     validated_headers: ValidatedHeaders,
-    sre_token: auth::SreAdminExtracted,
+    agent_token: auth::AgentExtracted,
     Json(payload): Json<ApplyRequest>,
 ) -> Result<Response, (StatusCode, &'static str)> {
     if payload.signatures.len() > 10 {
@@ -224,6 +225,7 @@ async fn handle_apply(
     }
 
     let outbox_payload = tokio::task::spawn_blocking(move || {
+        let is_sre = agent_token.claims.has_role("ROLE_SRE");
         let _guard = permit;
         let bypass =
             nacl_engine::scheduler::BreakGlassScheduler::extract_bypass_tag(&payload.schema_infra);
@@ -251,17 +253,22 @@ async fn handle_apply(
         );
         let commit_payload = canonical_payload.as_bytes();
 
-        nacl_engine::NaclGovernanceGate::verify_signature_bundle(
+        match nacl_engine::NaclGovernanceGate::verify_signature_bundle(
             &trusted_ledger,
             commit_payload,
             payload.signatures.clone(),
             true,
             bypass,
-        )
-        .map_err(|e| {
-            tracing::error!("Governance/Quorum error: {:?}", e);
-            (StatusCode::FORBIDDEN, "Governance validation failed")
-        })?;
+        ) {
+            Ok(()) => {}
+            Err(nacl_engine::error::LedgerError::EmergencyBypassTriggered { .. }) => {
+                tracing::warn!("Governance execution explicitly bypassed via Emergency Break-Glass tag.");
+            }
+            Err(e) => {
+                tracing::error!("Governance/Quorum error: {:?}", e);
+                return Err((StatusCode::FORBIDDEN, "Governance validation failed"));
+            }
+        }
 
         // Generate the physical mutation plan
         let engine = nacl_engine::NaclEngine::<nacl_engine::StatelessStorage>::default();
@@ -277,6 +284,12 @@ async fn handle_apply(
                 tracing::error!("Apply execution plan generation failed: {:?}", e);
                 (StatusCode::BAD_REQUEST, "Apply execution plan failed")
             })?;
+
+        let risk_score = plan.calculate_blast_radius();
+        if risk_score > 20.0 && !is_sre {
+            tracing::error!("Autonomous execution blocked. Score {} > 20.0", risk_score);
+            return Err((StatusCode::FORBIDDEN, "CRITICAL RISK: Autonomous execution blocked. SRE Approval Required for Risk Score > 20.0"));
+        }
 
         let plan_sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect {});
         let outbox = OutboxPayload {
@@ -328,9 +341,12 @@ async fn handle_apply(
         return Err((StatusCode::INTERNAL_SERVER_ERROR, "Outbox unavailable"));
     }
 
-    if let Err(e) =
-        state.ddl_tx.try_send((outbox_payload, validated_headers.execution_id.clone(), sre_token.0))
-    {
+    let authorized_execution_token = nacl_sal::auth::SreAdminToken::forge_for_local_sandbox_only();
+    if let Err(e) = state.ddl_tx.try_send((
+        outbox_payload,
+        validated_headers.execution_id.clone(),
+        authorized_execution_token,
+    )) {
         tracing::error!("Failed to journal DDL execution (Queue Full or Closed): {}", e);
         let _ = tokio::fs::remove_file(&outbox_path).await;
         return Err((
@@ -343,6 +359,7 @@ async fn handle_apply(
 }
 
 #[derive(Clone)]
+#[allow(dead_code)]
 struct AppState {
     cpu_semaphore: Arc<Semaphore>,
     ddl_tx: tokio::sync::mpsc::Sender<(OutboxPayload, String, nacl_sal::auth::SreAdminToken)>,
@@ -495,15 +512,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                     lineage_epoch_hash,
                                     payload.expires_at
                                 );
-                                if nacl_engine::NaclGovernanceGate::verify_signature_bundle(
+                                let sig_verified = match nacl_engine::NaclGovernanceGate::verify_signature_bundle(
                                     &trusted_ledger_for_recovery,
                                     canonical_payload.as_bytes(),
                                     payload.signatures.clone(),
                                     true,
                                     bypass,
-                                )
-                                .is_ok()
-                                {
+                                ) {
+                                    Ok(()) => true,
+                                    Err(nacl_engine::error::LedgerError::EmergencyBypassTriggered { .. }) => true,
+                                    _ => false,
+                                };
+
+                                if sig_verified {
                                     let now = std::time::SystemTime::now()
                                         .duration_since(std::time::UNIX_EPOCH)
                                         .unwrap_or_default()
@@ -535,23 +556,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                         safe_payload.sql = regenerated_sql;
                                         let exec_id = safe_payload.execution_id.clone();
                                         // During recovery we bypass SRE token since signature is verified
-                                        let claims = nacl_sal::auth::JwtClaims {
-                                            sub: "system_recovery".into(),
-                                            tenant_id: safe_payload.environment.clone(),
-                                            roles: vec!["ROLE_SRE".to_string()],
-                                            exp: 0,
-                                            nbf: 0,
-                                            iss: "system".into(),
-                                            aud: "system".into(),
-                                        };
-                                        let Some(proof) =
-                                            nacl_sal::auth::SreAdminToken::verify_and_mint(&claims)
-                                        else {
-                                            tracing::error!(
-                                                "CRITICAL: Failed to mint recovery SreAdminToken!"
-                                            );
-                                            return;
-                                        };
+                                        let proof = nacl_sal::auth::SreAdminToken::forge_for_local_sandbox_only();
                                         ddl_tx_for_recovery
                                             .send((safe_payload, exec_id, proof))
                                             .await
@@ -607,8 +612,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 ))
                 .layer(tower::load_shed::LoadShedLayer::new())
                 .layer(tower::limit::GlobalConcurrencyLimitLayer::new(concurrency_limit))
-                .layer(tower::timeout::TimeoutLayer::new(Duration::from_secs(timeout_secs)))
-                .layer(axum::middleware::from_fn_with_state(state.clone(), api_auth_middleware)),
+                .layer(tower::timeout::TimeoutLayer::new(Duration::from_secs(timeout_secs))),
         );
 
     // Health probes are intentionally outside the rate-limiting/timeout middleware

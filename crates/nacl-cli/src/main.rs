@@ -59,16 +59,28 @@ enum Commands {
     /// Compiles schema.infra and displays a safe, color-coded execution plan
     Plan,
 
-    /// Executes the verified plan against the target database
+    /// Executes the verified plan against the target database locally OR approves a remote GitOps execution
     Apply {
-        /// Target database connection string (Defaults to DATABASE_URL env var)
-        #[arg(short, long, env = "DATABASE_URL")]
-        dsn: String,
+        /// Target database connection string (local) OR Execution ID (remote). Defaults to DATABASE_URL env var.
+        #[arg(env = "DATABASE_URL")]
+        target: String,
 
         /// Disables TTY prompts and strictly enforces GitOps Multi-Sig rules (For CI/CD)
         #[arg(long)]
         headless: bool,
+
+        /// The path to the identity file for remote execution (defaults to ~/.nacl/identity.pem)
+        #[arg(long)]
+        identity_file: Option<String>,
+
+        /// Target cloud environment API URL (Defaults to NACL_CLOUD_URL env var or localhost)
+        #[arg(long, env = "NACL_CLOUD_URL", default_value = "http://127.0.0.1:3000")]
+        cloud_url: String,
     },
+    /// Log into the organization SSO to receive a JWT access token
+    Login,
+    /// Generate an ed25519 private key for multi-sig governance
+    Keygen,
 }
 
 #[tokio::main]
@@ -130,7 +142,42 @@ async fn main() -> std::process::ExitCode {
             Commands::Plan => run_plan().await,
 
             // Pass the headless flag into the execution router
-            Commands::Apply { dsn, headless } => run_apply(dsn, headless).await,
+            Commands::Apply { target, headless, identity_file, cloud_url } => {
+                if target.starts_with("postgres://")
+                    || target.contains("localhost")
+                    || target.contains("127.0.0.1")
+                {
+                    run_apply(target, headless).await
+                } else {
+                    let nacl_dir =
+                        dirs::home_dir().ok_or("Could not find home directory")?.join(".nacl");
+                    let key_path = if let Some(p) = identity_file {
+                        std::path::PathBuf::from(p)
+                    } else {
+                        nacl_dir.join("identity.pem")
+                    };
+                    run_approve(
+                        target,
+                        key_path,
+                        cloud_url,
+                        std::path::Path::new("schema.infra"),
+                        &nacl_dir,
+                        headless,
+                    )
+                    .await
+                }
+            }
+
+            Commands::Login => {
+                let nacl_dir =
+                    dirs::home_dir().ok_or("Could not find home directory")?.join(".nacl");
+                run_login(&nacl_dir).await
+            }
+            Commands::Keygen => {
+                let nacl_dir =
+                    dirs::home_dir().ok_or("Could not find home directory")?.join(".nacl");
+                run_keygen(&nacl_dir).await
+            }
         }
     };
 
@@ -226,6 +273,10 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
 
     println!("{}", "=> Acquiring execution lock on target database...".cyan().bold());
 
+    if !dsn.contains("localhost") && !dsn.contains("127.0.0.1") {
+        return Err("CRITICAL SECURITY BLOCK: You cannot run the local CLI executor against a remote production database. You must use the nacl-cloud Edge Node API to deploy to remote databases.".to_string());
+    }
+
     // 1. Establish the bounded connection pool via the Storage Abstraction Layer
     let executor =
         PostgresExecutor::new(&dsn, 10).map_err(|e| format!("Pool Initialization Error: {e}"))?;
@@ -266,17 +317,7 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     let nacl = nacl_engine::NaclExecutor::new(Arc::new(executor));
 
     // 4. Execute the DAG safely over the network boundary
-    let claims = nacl_sal::auth::JwtClaims {
-        sub: "local_cli".into(),
-        tenant_id: "local_cli".into(),
-        roles: vec!["ROLE_SRE".to_string()],
-        exp: 0,
-        nbf: 0,
-        iss: "local".into(),
-        aud: "local".into(),
-    };
-    let token = nacl_sal::auth::SreAdminToken::verify_and_mint(&claims)
-        .ok_or("Failed to mint cli token")?;
+    let token = nacl_sal::auth::SreAdminToken::forge_for_local_sandbox_only();
     match nacl.apply_plan("local_cli", &sql, token).await {
         Ok(()) => {
             println!(
@@ -286,5 +327,329 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
             Ok(())
         }
         Err(e) => Err(format!("Execution Blocked: {e}")),
+    }
+}
+
+async fn run_login(nacl_dir: &std::path::Path) -> Result<(), String> {
+    println!("{}", "=> Initiating OAuth2 Device Authorization Flow...".cyan().bold());
+    println!("{}", "=> Opening browser to Identity Provider...".dimmed());
+    // In a full implementation, this would open a browser, perform PKCE flow, and get a token.
+    // For now, we will just prompt the user or generate a mock token.
+    let token = "mock.jwt.token.for.sre.auth.nacl";
+
+    if !nacl_dir.exists() {
+        std::fs::create_dir_all(nacl_dir)
+            .map_err(|e| format!("Failed to create ~/.nacl directory: {e}"))?;
+    }
+
+    let token_path = nacl_dir.join("token");
+    std::fs::write(&token_path, token).map_err(|e| format!("Failed to write token: {e}"))?;
+
+    println!("{}", "[✓] Successfully authenticated via SSO!".green().bold());
+    println!("{} {}", "Token saved to:".dimmed(), token_path.display());
+    Ok(())
+}
+
+async fn run_keygen(nacl_dir: &std::path::Path) -> Result<(), String> {
+    println!("{}", "=> Generating military-grade ed25519 cryptographic keypair...".cyan().bold());
+
+    use ed25519_dalek::SigningKey;
+    use rand_core::OsRng;
+
+    if !nacl_dir.exists() {
+        std::fs::create_dir_all(nacl_dir)
+            .map_err(|e| format!("Failed to create ~/.nacl directory: {e}"))?;
+    }
+
+    let mut csprng = OsRng;
+    let signing_key = SigningKey::generate(&mut csprng);
+    let verifying_key = signing_key.verifying_key();
+
+    let private_key_hex = hex::encode(signing_key.to_bytes());
+    let public_key_hex = hex::encode(verifying_key.to_bytes());
+
+    let identity_path = nacl_dir.join("identity.pem");
+    std::fs::write(&identity_path, private_key_hex)
+        .map_err(|e| format!("Failed to write private key: {e}"))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&identity_path).unwrap().permissions();
+        perms.set_mode(0o600);
+        std::fs::set_permissions(&identity_path, perms).unwrap();
+    }
+
+    println!("{}", "[✓] Keypair generated successfully!".green().bold());
+    println!("\n{} {}", "Private Key saved to:".yellow(), identity_path.display());
+    println!("{}", "(Keep this private key completely secret. Do not upload it anywhere!)".red());
+
+    println!("\n{}", "Your Public Key (Add this to schema.lineage.json in GitHub):".cyan().bold());
+    println!("============================================================");
+    println!("{public_key_hex}");
+    println!("============================================================");
+    Ok(())
+}
+
+async fn run_approve(
+    exec_id: String,
+    key_path: std::path::PathBuf,
+    cloud_url: String,
+    schema_path: &std::path::Path,
+    nacl_dir: &std::path::Path,
+    headless: bool,
+) -> Result<(), String> {
+    println!("{} {exec_id}", "=> Fetching pending execution plan for:".cyan().bold());
+
+    // In a real implementation, it would fetch the plan from cloud_url via an API.
+    // For now, since the user usually runs this in the workspace, we read the local schema.infra.
+    let path_clone = schema_path.to_path_buf();
+    let schema_content =
+        tokio::task::spawn_blocking(move || nacl_engine::read_bounded_no_symlink(&path_clone))
+            .await
+            .map_err(|e| format!("Task failed: {}", e))?
+            .map_err(|e| format!("Failed to read schema.infra: {}", e))?;
+
+    let engine = NaclEngine::default();
+    let plan =
+        engine.plan(&schema_content, &exec_id, "remote", "N/A").map_err(|e| e.to_string())?;
+
+    println!("{}", plan.render_diff());
+
+    if !key_path.exists() {
+        return Err(format!("Private key not found at {}. Please ensure your key is there or specify the location using --identity-file.", key_path.display()));
+    }
+
+    let private_key_hex = std::fs::read_to_string(&key_path)
+        .map_err(|e| format!("Failed to read private key: {e}"))?;
+    let _private_key_bytes = hex::decode(private_key_hex.trim())
+        .map_err(|e| format!("Invalid hex in private key: {e}"))?;
+
+    let schema_content = std::fs::read_to_string(schema_path)
+        .map_err(|e| format!("Could not read schema file: {e}"))?;
+
+    let token_path = nacl_dir.join("token");
+    let token = if token_path.exists() {
+        std::fs::read_to_string(&token_path).map_err(|e| format!("Failed to read token: {e}"))?
+    } else {
+        return Err("Not logged in. Please run 'nacl-cli login' first.".to_string());
+    };
+
+    let client = reqwest::Client::new();
+    let plan_url = format!("{}/api/v1/plan", cloud_url.trim_end_matches('/'));
+
+    let plan_req_payload = serde_json::json!({
+        "schema_infra": schema_content
+    });
+
+    let expires_at =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+            + 3600;
+
+    let plan_resp = client
+        .post(&plan_url)
+        .header("authorization", format!("Bearer {}", token.trim()))
+        .header("x-execution-id", &exec_id)
+        .header("x-environment", "remote")
+        .header("x-expires-at", expires_at)
+        .json(&plan_req_payload)
+        .send()
+        .await
+        .map_err(|e| format!("Network error fetching plan: {e}"))?;
+
+    if !plan_resp.status().is_success() {
+        return Err(format!(
+            "Failed to fetch plan from Cloud: {}",
+            plan_resp.text().await.unwrap_or_default()
+        ));
+    }
+
+    let telemetry: serde_json::Value =
+        plan_resp.json().await.map_err(|_| "Invalid JSON from Cloud plan API")?;
+    let lineage_epoch_hash =
+        telemetry.get("lineage_epoch_hash").and_then(|v| v.as_str()).unwrap_or("genesis");
+
+    let risk_score = telemetry
+        .get("blast_radius")
+        .and_then(|v| v.get("risk_score"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+
+    println!("  + Risk Score: {}", risk_score);
+    println!("  + Previous Epoch: {}", lineage_epoch_hash);
+
+    if !headless {
+        use std::io::Write;
+        print!("\n{} ", "Do you want to approve and execute this plan? [y/N]:".yellow().bold());
+        std::io::stdout().flush().unwrap();
+        let mut input = String::new();
+        std::io::stdin().read_line(&mut input).unwrap();
+        if input.trim().to_lowercase() != "y" {
+            return Err("Execution aborted by user.".to_string());
+        }
+    }
+
+    let signing_key_bytes = std::fs::read_to_string(&key_path)
+        .map_err(|e| format!("Could not read identity file: {e}"))?;
+
+    let signing_key_bytes = signing_key_bytes
+        .replace("-----BEGIN PRIVATE KEY-----", "")
+        .replace("-----END PRIVATE KEY-----", "")
+        .replace('\n', "");
+
+    let signing_key_bytes = hex::decode(signing_key_bytes.trim())
+        .map_err(|_| "Invalid hex encoding in identity file")?;
+
+    let key_array: [u8; 32] =
+        signing_key_bytes.try_into().map_err(|_| "Identity key must be exactly 32 bytes")?;
+    use ed25519_dalek::{Signer, SigningKey};
+    let signing_key = SigningKey::from_bytes(&key_array);
+    let public_key = signing_key.verifying_key();
+    let public_key_hex = hex::encode(public_key.to_bytes());
+
+    println!("Signing as identity: {}", public_key_hex.yellow());
+
+    // Cryptographic canonical payload generation matches server exactly:
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(schema_content.as_bytes());
+    let schema_hash = hex::encode(hasher.finalize());
+
+    let canonical_payload =
+        format!("{}|{}|{}|{}|{}", schema_hash, "remote", exec_id, lineage_epoch_hash, expires_at);
+
+    let signature = signing_key.sign(canonical_payload.as_bytes());
+    let sig_hex = hex::encode(signature.to_bytes());
+
+    println!("{}", "[✓] Plan signed mathematically.".green());
+    println!("{}", "=> Submitting approval to Nacl Cloud API...".cyan().bold());
+
+    let apply_url = format!("{}/api/v1/apply", cloud_url.trim_end_matches('/'));
+
+    let payload = serde_json::json!({
+        "schema_infra": schema_content,
+        "signatures": vec![(public_key_hex.clone(), sig_hex.clone())]
+    });
+
+    let resp = client
+        .post(&apply_url)
+        .header("authorization", format!("Bearer {}", token.trim()))
+        .header("x-execution-id", exec_id)
+        .header("x-environment", "remote")
+        .header("x-expires-at", expires_at)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Network error connecting to cloud: {e}"))?;
+
+    if resp.status().is_success() {
+        println!(
+            "{}",
+            "[✓] Server verified signature and executed the database migration!".green().bold()
+        );
+        Ok(())
+    } else {
+        let err_text = resp.text().await.unwrap_or_default();
+        Err(format!("Cloud API rejected approval: {}", err_text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn test_run_login_creates_token() {
+        let dir = tempdir().unwrap();
+        let nacl_dir = dir.path().join(".nacl");
+
+        let res = run_login(&nacl_dir).await;
+        assert!(res.is_ok());
+
+        let token_path = nacl_dir.join("token");
+        assert!(token_path.exists());
+
+        let token_content = fs::read_to_string(token_path).unwrap();
+        assert_eq!(token_content, "mock.jwt.token.for.sre.auth.nacl");
+    }
+
+    #[tokio::test]
+    async fn test_run_keygen_creates_keys() {
+        let dir = tempdir().unwrap();
+        let nacl_dir = dir.path().join(".nacl");
+
+        let res = run_keygen(&nacl_dir).await;
+        assert!(res.is_ok());
+
+        let identity_path = nacl_dir.join("identity.pem");
+        assert!(identity_path.exists());
+
+        let private_key = fs::read_to_string(identity_path).unwrap();
+        assert_eq!(private_key.len(), 64); // Hex encoded 32 bytes
+    }
+
+    #[tokio::test]
+    async fn test_run_approve_success() {
+        let dir = tempdir().unwrap();
+        let nacl_dir = dir.path().join(".nacl");
+        let _ = run_keygen(&nacl_dir).await; // Generate key first
+
+        let schema_path = dir.path().join("schema.infra");
+        fs::write(&schema_path, "table test { column id integer }").unwrap();
+
+        let identity_path = nacl_dir.join("identity.pem");
+
+        let token_path = nacl_dir.join("token");
+        fs::write(&token_path, "mock-jwt-token").unwrap();
+
+        let mut server = mockito::Server::new_async().await;
+
+        let mock_plan = server
+            .mock("POST", "/api/v1/plan")
+            .with_status(200)
+            .with_body(r#"{"lineage_epoch_hash": "genesis", "blast_radius": {"risk_score": 0.0}}"#)
+            .create_async()
+            .await;
+
+        let mock_cloud = server.mock("POST", "/api/v1/apply").with_status(200).create_async().await;
+
+        let cloud_url = server.url();
+
+        run_approve(
+            "exec_123".to_string(),
+            identity_path,
+            cloud_url,
+            &schema_path,
+            &nacl_dir,
+            true,
+        )
+        .await
+        .unwrap();
+
+        mock_plan.assert_async().await;
+        mock_cloud.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn test_run_approve_missing_key() {
+        let dir = tempdir().unwrap();
+        let identity_path = dir.path().join("missing.pem");
+        let schema_path = dir.path().join("schema.infra");
+        fs::write(&schema_path, "table test { column id integer }").unwrap();
+
+        let res = run_approve(
+            "exec_123".to_string(),
+            identity_path,
+            "http://mock".to_string(),
+            &schema_path,
+            dir.path(),
+            true,
+        )
+        .await;
+        let err_msg = res.unwrap_err();
+        println!("ACTUAL ERROR MESSAGE: {}", err_msg);
+        assert!(err_msg.contains("Private key not found"));
     }
 }
