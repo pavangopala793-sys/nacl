@@ -38,3 +38,44 @@ impl SreAdminToken {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_claims(roles: Vec<&str>) -> JwtClaims {
+        JwtClaims {
+            sub: "test_user".into(),
+            tenant_id: "test_tenant".into(),
+            roles: roles.into_iter().map(String::from).collect(),
+            exp: 1000000000,
+            nbf: 0,
+            iss: "test_issuer".into(),
+            aud: "test_audience".into(),
+        }
+    }
+
+    #[test]
+    fn test_agent_token_minting() {
+        // Valid roles for agent token
+        assert!(AgentToken::verify_and_mint(&dummy_claims(vec!["ROLE_AGENT"])).is_some());
+        assert!(AgentToken::verify_and_mint(&dummy_claims(vec!["ROLE_SRE"])).is_some());
+        assert!(AgentToken::verify_and_mint(&dummy_claims(vec!["ROLE_USER", "ROLE_AGENT"])).is_some());
+
+        // Invalid roles
+        assert!(AgentToken::verify_and_mint(&dummy_claims(vec!["ROLE_USER"])).is_none());
+        assert!(AgentToken::verify_and_mint(&dummy_claims(vec![])).is_none());
+    }
+
+    #[test]
+    fn test_sre_admin_token_minting() {
+        // Valid roles for SRE token
+        assert!(SreAdminToken::verify_and_mint(&dummy_claims(vec!["ROLE_SRE"])).is_some());
+        assert!(SreAdminToken::verify_and_mint(&dummy_claims(vec!["ROLE_AGENT", "ROLE_SRE"])).is_some());
+
+        // Invalid roles
+        assert!(SreAdminToken::verify_and_mint(&dummy_claims(vec!["ROLE_AGENT"])).is_none());
+        assert!(SreAdminToken::verify_and_mint(&dummy_claims(vec!["ROLE_USER"])).is_none());
+        assert!(SreAdminToken::verify_and_mint(&dummy_claims(vec![])).is_none());
+    }
+}
