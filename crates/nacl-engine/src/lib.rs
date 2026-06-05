@@ -46,10 +46,15 @@ impl NaclExecutor {
     }
 
     /// Receives the generated AST plan, compiles it to Dialect, and fires to physical storage.
-    pub async fn apply_plan(&self, tenant_id: &str, compiled_sql: &str) -> Result<(), String> {
+    pub async fn apply_plan(
+        &self,
+        tenant_id: &str,
+        compiled_sql: &str,
+        proof: nacl_sal::auth::SreAdminToken,
+    ) -> Result<(), String> {
         // Enforce the 2000ms (2-second) standard constraint mandated by the PRD
         self.executor
-            .execute_mutation(tenant_id, compiled_sql, 2000)
+            .execute_mutation(tenant_id, compiled_sql, 2000, proof)
             .await
             .map_err(|e| format!("Nacl Governance Gateway triggered rollback: {e:?}"))?;
 
@@ -724,6 +729,7 @@ mod tests {
             _tenant_id: &str,
             sql_block: &str,
             lock_timeout_ms: u32,
+            _proof: nacl_sal::auth::SreAdminToken,
         ) -> Result<(), ExecutorError> {
             if sql_block == "FAIL" {
                 return Err(ExecutorError::ExecutionAborted("Simulated failure".to_string()));
@@ -733,19 +739,25 @@ mod tests {
         }
     }
 
+    fn test_sre_token() -> nacl_sal::auth::SreAdminToken {
+        nacl_sal::auth::SreAdminToken::forge_for_local_sandbox_only()
+    }
+
     #[tokio::test]
     async fn test_nacl_engine_apply_plan_success() {
         let executor = std::sync::Arc::new(MockDdlExecutor);
         let engine = NaclExecutor::new(executor);
-        let result = engine.apply_plan("tenant_test", "CREATE TABLE valid;").await;
+        let result =
+            engine.apply_plan("tenant_test", "CREATE TABLE valid;", test_sre_token()).await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
-    async fn test_nacl_engine_apply_plan_failure() {
-        let executor = std::sync::Arc::new(MockDdlExecutor);
-        let engine = NaclExecutor::new(executor);
-        let result = engine.apply_plan("tenant_test", "FAIL").await;
+    async fn test_nacl_executor_rollback() {
+        let mock_exec = std::sync::Arc::new(MockDdlExecutor);
+        let engine = NaclExecutor::new(mock_exec);
+
+        let result = engine.apply_plan("tenant_test", "FAIL", test_sre_token()).await;
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Nacl Governance Gateway triggered rollback"));
     }

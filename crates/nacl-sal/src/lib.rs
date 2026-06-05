@@ -1,5 +1,6 @@
 // nacl-sal: Storage Abstraction Layer (SAL) containing abstract traits and mock virtualization boundaries.
 
+pub mod auth;
 pub mod executor;
 
 use std::borrow::Cow;
