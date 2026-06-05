@@ -132,6 +132,7 @@ impl PostgresExecutor {
 impl DdlExecutor for PostgresExecutor {
     async fn execute_mutation(
         &self,
+        tenant_id: &str,
         sql_block: &str,
         lock_timeout_ms: u32,
     ) -> Result<(), ExecutorError> {
@@ -139,6 +140,20 @@ impl DdlExecutor for PostgresExecutor {
         let ast = sqlparser::parser::Parser::parse_sql(&dialect, sql_block).map_err(|e| {
             ExecutorError::ExecutionAborted(format!("Failed to parse SQL payload: {e}"))
         })?;
+
+        let tokens = sqlparser::tokenizer::Tokenizer::new(&dialect, sql_block)
+            .tokenize()
+            .unwrap_or_default();
+        for window in tokens.windows(3) {
+            if let [sqlparser::tokenizer::Token::Word(_), sqlparser::tokenizer::Token::Period, sqlparser::tokenizer::Token::Word(_)] =
+                window
+            {
+                return Err(ExecutorError::ExecutionAborted(
+                    "Schema-qualified names are strictly forbidden in tenant-isolated payload"
+                        .to_string(),
+                ));
+            }
+        }
 
         for stmt in ast {
             match stmt {
@@ -165,6 +180,13 @@ impl DdlExecutor for PostgresExecutor {
             .map_err(|e| ExecutorError::ConnectionFailed(e.to_string()))?;
 
         // 3. THE AGENTIC FIREWALL: Enforce strict temporal locks and compute bounds
+        transaction
+            .execute("SELECT set_config('search_path', $1, true);", &[&tenant_id])
+            .await
+            .map_err(|e| {
+                ExecutorError::ExecutionAborted(format!("Tenant context setup failed: {e}"))
+            })?;
+
         let timeout_cmd = format!(
             "SET LOCAL lock_timeout = '{lock_timeout_ms}ms'; SET LOCAL statement_timeout = '{lock_timeout_ms}ms';"
         );
