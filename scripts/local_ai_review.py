@@ -87,7 +87,7 @@ def main():
 
     context = ""
     if os.path.exists("gravitan_files_purpose_and_map.md"):
-        with open("gravitan_files_purpose_and_map.md", "r") as f:
+        with open("gravitan_files_purpose_and_map.md", "r", encoding="utf-8") as f:
             # We truncate to 500k characters so it doesn't blow up the API limit
             context += "<architecture_map><![CDATA[\n" + cdata(f.read()[:500000]) + "\n]]></architecture_map>\n"
 
