@@ -26,10 +26,77 @@ impl ExecutionPlan {
         self.mutations.push(mutation);
     }
 
-    /// Calculates the total blast radius score of this execution plan
-    #[must_use]
-    pub fn calculate_blast_radius(&self) -> f64 {
-        self.mutations.iter().map(super::mutation::SchemaMutation::blast_radius).sum()
+    /// Calculates the dynamic blast radius score of this execution plan using live database context
+    #[allow(clippy::cast_precision_loss)]
+    pub async fn calculate_blast_radius<S: nacl_sal::StorageAbstraction>(
+        &self,
+        storage: &S,
+    ) -> Result<(f64, nacl_sal::TableContext), String> {
+        let base_severity: f64 =
+            self.mutations.iter().map(super::mutation::SchemaMutation::blast_radius).sum();
+
+        if self.mutations.is_empty() {
+            return Ok((0.0, nacl_sal::TableContext::default()));
+        }
+
+        let target_table = self
+            .mutations
+            .iter()
+            .map(|m| match m {
+                SchemaMutation::CreateTable { name } | SchemaMutation::DropTable { name } => {
+                    name.clone()
+                }
+                SchemaMutation::AddColumn { table_name, .. }
+                | SchemaMutation::DropColumn { table_name, .. } => table_name.clone(),
+            })
+            .next()
+            .unwrap_or_default();
+
+        if target_table.is_empty() {
+            return Ok((base_severity, nacl_sal::TableContext::default()));
+        }
+
+        let Ok(stats) = storage.fetch_table_stats(&target_table).await else {
+            // Fallback on network/query failure
+            return Ok((base_severity * 1000.0, nacl_sal::TableContext::default()));
+        };
+
+        let mut dynamic_score = base_severity;
+
+        // Pillar 1: Data Volume & Freshness
+        if stats.are_stats_stale {
+            dynamic_score *= 10.0;
+        } else {
+            let safe_rows = std::cmp::max(stats.row_count, 1) as f64;
+            dynamic_score *= 1.0 + safe_rows.log10();
+        }
+
+        // Pillar 2: Operational Lock Contention
+        if stats.has_active_locks {
+            dynamic_score *= 100.0;
+        }
+
+        // Pillar 3: FinOps & Hardware Saturation (Free Disk Space)
+        if stats.free_disk_space_mb < 1000 {
+            dynamic_score *= 50.0; // Critical: Less than 1GB free
+        } else if stats.free_disk_space_mb < 5000 {
+            dynamic_score *= 5.0; // Warning: Less than 5GB free
+        }
+
+        // Pillar 4: Application Dependencies & Lag
+        if stats.dependency_count > 0 {
+            dynamic_score *= 1.0 + (stats.dependency_count as f64).log10();
+        }
+        if stats.replication_lag_ms > 1000 {
+            dynamic_score *= 1.0 + (stats.replication_lag_ms as f64 / 1000.0).log10();
+        }
+
+        // Pillar 5: Historical Blast Radius
+        if stats.has_recent_incidents {
+            dynamic_score *= 20.0;
+        }
+
+        Ok((dynamic_score, stats))
     }
 
     /// Returns the number of tables being mutated

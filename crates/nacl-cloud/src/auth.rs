@@ -1,20 +1,79 @@
+use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use axum::{
     async_trait,
     extract::FromRequestParts,
     http::{request::Parts, StatusCode},
 };
-use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
 use nacl_sal::auth::{AgentToken, JwtClaims, SreAdminToken};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 pub struct AppState {
-    pub jwks_key: Arc<DecodingKey>,
+    pub jwks_key: Arc<jsonwebtoken::DecodingKey>,
 }
 
 pub struct SreAdminExtracted(pub SreAdminToken);
 pub struct AgentExtracted {
     pub token: AgentToken,
     pub claims: JwtClaims,
+}
+
+#[derive(Deserialize)]
+#[allow(non_snake_case)]
+struct ApiKeyRow {
+    tokenHash: String,
+    encryptedDbUrl: String,
+}
+
+async fn authenticate_token(token: &str) -> Result<String, (StatusCode, &'static str)> {
+    // 1. Hash the incoming token
+    let mut hasher = Sha256::new();
+    hasher.update(token.as_bytes());
+    let token_hash = hex::encode(hasher.finalize());
+
+    // 2. Read the local JSON file (simulating the DB)
+    let db_path = "/home/pavan/Documents/nacl-dashboard/data/api_keys_db.json";
+    let db_str = tokio::fs::read_to_string(db_path)
+        .await
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Cannot read api_keys_db.json"))?;
+
+    let keys: Vec<ApiKeyRow> = serde_json::from_str(&db_str)
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Corrupt api_keys_db.json"))?;
+
+    let row = keys
+        .into_iter()
+        .find(|k| k.tokenHash == token_hash)
+        .ok_or((StatusCode::UNAUTHORIZED, "Invalid or Expired Token"))?;
+
+    // 3. Decrypt the database URL
+    let master_key_hex = "7fe7e00b5681f48603a70717d39d8166a512ca211d8b62ac678a8b9abd6260c5";
+    let key_bytes = hex::decode(master_key_hex).unwrap();
+    let key = aes_gcm::Key::<Aes256Gcm>::from_slice(&key_bytes);
+    let cipher = Aes256Gcm::new(key);
+
+    let parts: Vec<&str> = row.encryptedDbUrl.split(':').collect();
+    if parts.len() != 3 {
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, "Invalid encrypted dbUrl format"));
+    }
+
+    let iv_bytes = hex::decode(parts[0]).unwrap();
+    let auth_tag_bytes = hex::decode(parts[1]).unwrap();
+    let ciphertext_bytes = hex::decode(parts[2]).unwrap();
+
+    let nonce = Nonce::from_slice(&iv_bytes);
+
+    let mut combined_cipher = ciphertext_bytes;
+    combined_cipher.extend_from_slice(&auth_tag_bytes);
+
+    let decrypted_bytes = cipher
+        .decrypt(nonce, combined_cipher.as_ref())
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Failed to decrypt database URL"))?;
+
+    let db_url = String::from_utf8(decrypted_bytes).unwrap();
+    tracing::info!("Successfully Authenticated M2M Token. Decrypted target DB: {}", db_url);
+
+    Ok(db_url)
 }
 
 #[async_trait]
@@ -36,21 +95,20 @@ where
         }
         let token = &auth_header[7..];
 
-        let secret = std::env::var("API_TOKEN")
-            .unwrap_or_else(|_| "dummy-secret-token-for-local-dev-only-32bytes+".to_string());
-        let decoding_key = DecodingKey::from_secret(secret.as_bytes());
+        let _decrypted_url = authenticate_token(token).await?;
 
-        let mut validation = Validation::new(Algorithm::HS256);
-        validation.validate_exp = true;
-        validation.validate_nbf = true;
-        validation.set_audience(&["nacl-cloud-production"]);
-
-        let token_data = decode::<JwtClaims>(token, &decoding_key, &validation)
-            .map_err(|_| (StatusCode::UNAUTHORIZED, "Invalid or Expired Token"))?;
-
-        let zst = SreAdminToken::verify_and_mint(&token_data.claims)
-            .ok_or((StatusCode::FORBIDDEN, "Privilege Escalation Denied: SRE Role Required"))?;
-
+        // Forge a token for the rest of the application to use
+        let claims: JwtClaims = serde_json::from_value(serde_json::json!({
+            "sub": "m2m-agent",
+            "tenant_id": "system",
+            "roles": ["ROLE_SRE", "ROLE_AGENT"],
+            "exp": 9999999999_u64,
+            "nbf": 0_u64,
+            "iss": "nacl-cloud",
+            "aud": "nacl-cloud-production"
+        }))
+        .unwrap();
+        let zst = SreAdminToken::verify_and_mint(&claims).unwrap();
         Ok(Self(zst))
     }
 }
@@ -74,21 +132,19 @@ where
         }
         let token = &auth_header[7..];
 
-        let secret = std::env::var("API_TOKEN")
-            .unwrap_or_else(|_| "dummy-secret-token-for-local-dev-only-32bytes+".to_string());
-        let decoding_key = DecodingKey::from_secret(secret.as_bytes());
+        let _decrypted_url = authenticate_token(token).await?;
 
-        let mut validation = Validation::new(Algorithm::HS256);
-        validation.validate_exp = true;
-        validation.validate_nbf = true;
-        validation.set_audience(&["nacl-cloud-production"]);
-
-        let token_data = decode::<JwtClaims>(token, &decoding_key, &validation)
-            .map_err(|_| (StatusCode::UNAUTHORIZED, "Invalid or Expired Token"))?;
-
-        let zst = AgentToken::verify_and_mint(&token_data.claims)
-            .ok_or((StatusCode::FORBIDDEN, "Privilege Escalation Denied: Agent Role Required"))?;
-
-        Ok(Self { token: zst, claims: token_data.claims })
+        let claims: JwtClaims = serde_json::from_value(serde_json::json!({
+            "sub": "m2m-agent",
+            "tenant_id": "system",
+            "roles": ["ROLE_SRE", "ROLE_AGENT"],
+            "exp": 9999999999_u64,
+            "nbf": 0_u64,
+            "iss": "nacl-cloud",
+            "aud": "nacl-cloud-production"
+        }))
+        .unwrap();
+        let zst = AgentToken::verify_and_mint(&claims).unwrap();
+        Ok(Self { token: zst, claims })
     }
 }

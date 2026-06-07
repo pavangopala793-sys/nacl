@@ -20,6 +20,9 @@ rand_core = { workspace = true }
 chrono = "0.4.45"
 libc = "0.2.186"
 tempfile = "3.27.0"
+redis = { version = "0.26", features = ["aio", "tokio-comp"] }
+tokio.workspace = true
+async-trait = "0.1.89"
 
 [dev-dependencies]
 async-trait = "0.1.89"

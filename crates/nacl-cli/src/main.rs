@@ -59,10 +59,10 @@ enum Commands {
     /// Compiles schema.infra and displays a safe, color-coded execution plan
     Plan,
 
-    /// Executes the verified plan against the target database locally OR approves a remote GitOps execution
-    Apply {
-        /// Target database connection string (local) OR Execution ID (remote). Defaults to DATABASE_URL env var.
-        #[arg(env = "DATABASE_URL")]
+    /// Securely pushes the verified plan to the target database (local or GitOps remote)
+    Push {
+        /// Optional target database connection string (local) or Execution ID. If omitted, performs a remote GitOps push with an auto-generated Execution ID.
+        #[arg(default_value = "cloud")]
         target: String,
 
         /// Disables TTY prompts and strictly enforces GitOps Multi-Sig rules (For CI/CD)
@@ -77,8 +77,12 @@ enum Commands {
         #[arg(long, env = "NACL_CLOUD_URL", default_value = "http://127.0.0.1:3000")]
         cloud_url: String,
     },
-    /// Log into the organization SSO to receive a JWT access token
-    Login,
+    /// Log into the organization SSO or use an API token
+    Login {
+        /// Machine-to-Machine API token
+        #[arg(long)]
+        token: Option<String>,
+    },
     /// Generate an ed25519 private key for multi-sig governance
     Keygen,
 }
@@ -142,13 +146,27 @@ async fn main() -> std::process::ExitCode {
             Commands::Plan => run_plan().await,
 
             // Pass the headless flag into the execution router
-            Commands::Apply { target, headless, identity_file, cloud_url } => {
+            Commands::Push { target, headless, identity_file, cloud_url } => {
                 if target.starts_with("postgres://")
                     || target.contains("localhost")
                     || target.contains("127.0.0.1")
                 {
                     run_apply(target, headless).await
                 } else {
+                    let execution_id = if target == "cloud" {
+                        std::env::var("GITHUB_SHA").unwrap_or_else(|_| {
+                            format!(
+                                "exec-{}",
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap()
+                                    .as_secs()
+                            )
+                        })
+                    } else {
+                        target
+                    };
+
                     let nacl_dir =
                         dirs::home_dir().ok_or("Could not find home directory")?.join(".nacl");
                     let key_path = if let Some(p) = identity_file {
@@ -157,7 +175,7 @@ async fn main() -> std::process::ExitCode {
                         nacl_dir.join("identity.pem")
                     };
                     run_approve(
-                        target,
+                        execution_id,
                         key_path,
                         cloud_url,
                         std::path::Path::new("schema.infra"),
@@ -168,10 +186,10 @@ async fn main() -> std::process::ExitCode {
                 }
             }
 
-            Commands::Login => {
+            Commands::Login { token } => {
                 let nacl_dir =
                     dirs::home_dir().ok_or("Could not find home directory")?.join(".nacl");
-                run_login(&nacl_dir).await
+                run_login(&nacl_dir, token).await
             }
             Commands::Keygen => {
                 let nacl_dir =
@@ -222,13 +240,13 @@ async fn run_plan() -> Result<(), String> {
     .map_err(|e| format!("Failed to read schema.infra: {}", e))?;
 
     // 2. Initialize the stateless compiler
-    let plan = tokio::task::spawn_blocking(move || {
-        let engine = NaclEngine::default();
-        engine.plan(&schema_content, "CLI-PLAN", "local", "N/A")
-    })
-    .await
-    .map_err(|e| format!("Task failed: {}", e))?
-    .map_err(|e| e.to_string())?;
+    let engine = NaclEngine::default();
+    let exec_id = format!(
+        "CLI-PLAN-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+    );
+    let plan =
+        engine.plan(&schema_content, &exec_id, "local", "N/A").await.map_err(|e| e.to_string())?;
 
     print_telemetry(&plan);
 
@@ -294,20 +312,14 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
 
     // 2. Read schema and generate execution plan
 
-    let (plan, sql) = tokio::task::spawn_blocking(move || {
-        let engine = NaclEngine::default();
-        let plan_res = engine.plan(&schema_content, "CLI-APPLY", "local", "N/A");
-        match plan_res {
-            Ok(p) => {
-                let s = p.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect);
-                Ok((p, s))
-            }
-            Err(e) => Err(e),
-        }
-    })
-    .await
-    .map_err(|e| format!("Task failed: {}", e))?
-    .map_err(|e| e.to_string())?;
+    let engine = NaclEngine::default();
+    let exec_id = format!(
+        "CLI-APPLY-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+    );
+    let plan =
+        engine.plan(&schema_content, &exec_id, "local", "N/A").await.map_err(|e| e.to_string())?;
+    let sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect);
 
     print_telemetry(&plan);
 
@@ -330,12 +342,15 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     }
 }
 
-async fn run_login(nacl_dir: &std::path::Path) -> Result<(), String> {
-    println!("{}", "=> Initiating OAuth2 Device Authorization Flow...".cyan().bold());
-    println!("{}", "=> Opening browser to Identity Provider...".dimmed());
-    // In a full implementation, this would open a browser, perform PKCE flow, and get a token.
-    // For now, we will just prompt the user or generate a mock token.
-    let token = "mock.jwt.token.for.sre.auth.nacl";
+async fn run_login(nacl_dir: &std::path::Path, token_arg: Option<String>) -> Result<(), String> {
+    println!("{}", "=> Initiating Authentication Flow...".cyan().bold());
+
+    let token = if let Some(t) = token_arg {
+        t
+    } else {
+        println!("{}", "=> Opening browser to Identity Provider...".dimmed());
+        "mock.jwt.token.for.sre.auth.nacl".to_string()
+    };
 
     if !nacl_dir.exists() {
         std::fs::create_dir_all(nacl_dir)
@@ -343,10 +358,40 @@ async fn run_login(nacl_dir: &std::path::Path) -> Result<(), String> {
     }
 
     let token_path = nacl_dir.join("token");
-    std::fs::write(&token_path, token).map_err(|e| format!("Failed to write token: {e}"))?;
+    std::fs::write(&token_path, &token).map_err(|e| format!("Failed to write token: {e}"))?;
 
-    println!("{}", "[✓] Successfully authenticated via SSO!".green().bold());
+    println!("{}", "[✓] Successfully authenticated!".green().bold());
     println!("{} {}", "Token saved to:".dimmed(), token_path.display());
+
+    let identity_path = nacl_dir.join("identity.pem");
+    if !identity_path.exists() {
+        println!("\n{}", "=> No Ed25519 Identity found. Auto-generating one now...".yellow());
+        run_keygen(nacl_dir).await?;
+        println!(
+            "{}",
+            "=> [Mock] Public Key automatically uploaded to Dashboard Profile.".cyan().bold()
+        );
+    } else {
+        // Read the existing key and print the public key so they don't lose it
+        let private_key_hex = std::fs::read_to_string(&identity_path)
+            .map_err(|e| format!("Failed to read private key: {e}"))?;
+        let private_key_bytes =
+            hex::decode(private_key_hex.trim()).map_err(|_| "Invalid hex in private key")?;
+        let key_array: [u8; 32] =
+            private_key_bytes.try_into().map_err(|_| "Identity key must be exactly 32 bytes")?;
+        use ed25519_dalek::SigningKey;
+        let signing_key = SigningKey::from_bytes(&key_array);
+        let public_key_hex = hex::encode(signing_key.verifying_key().to_bytes());
+
+        println!(
+            "\n{}",
+            "Your Public Key (Add this to schema.lineage.json in your VCS):".cyan().bold()
+        );
+        println!("============================================================");
+        println!("{public_key_hex}");
+        println!("============================================================");
+    }
+
     Ok(())
 }
 
@@ -384,7 +429,10 @@ async fn run_keygen(nacl_dir: &std::path::Path) -> Result<(), String> {
     println!("\n{} {}", "Private Key saved to:".yellow(), identity_path.display());
     println!("{}", "(Keep this private key completely secret. Do not upload it anywhere!)".red());
 
-    println!("\n{}", "Your Public Key (Add this to schema.lineage.json in GitHub):".cyan().bold());
+    println!(
+        "\n{}",
+        "Your Public Key (Add this to schema.lineage.json in your VCS):".cyan().bold()
+    );
     println!("============================================================");
     println!("{public_key_hex}");
     println!("============================================================");
@@ -412,7 +460,7 @@ async fn run_approve(
 
     let engine = NaclEngine::default();
     let plan =
-        engine.plan(&schema_content, &exec_id, "remote", "N/A").map_err(|e| e.to_string())?;
+        engine.plan(&schema_content, &exec_id, "remote", "N/A").await.map_err(|e| e.to_string())?;
 
     println!("{}", plan.render_diff());
 
@@ -561,18 +609,45 @@ mod tests {
     use tempfile::tempdir;
 
     #[tokio::test]
-    async fn test_run_login_creates_token() {
+    async fn test_run_login_creates_token_and_auto_keygen() {
         let dir = tempdir().unwrap();
         let nacl_dir = dir.path().join(".nacl");
 
-        let res = run_login(&nacl_dir).await;
+        // Run login without passing a token
+        let res = run_login(&nacl_dir, None).await;
         assert!(res.is_ok());
 
+        // Verify token was generated/saved
         let token_path = nacl_dir.join("token");
         assert!(token_path.exists());
-
         let token_content = fs::read_to_string(token_path).unwrap();
         assert_eq!(token_content, "mock.jwt.token.for.sre.auth.nacl");
+
+        // Verify identity.pem was AUTO-GENERATED
+        let identity_path = nacl_dir.join("identity.pem");
+        assert!(identity_path.exists());
+        let private_key = fs::read_to_string(identity_path).unwrap();
+        assert_eq!(private_key.len(), 64); // Hex encoded 32 bytes
+    }
+
+    #[tokio::test]
+    async fn test_run_login_with_provided_token() {
+        let dir = tempdir().unwrap();
+        let nacl_dir = dir.path().join(".nacl");
+
+        let provided_token = "ncl_api_custom_token_123".to_string();
+        let res = run_login(&nacl_dir, Some(provided_token.clone())).await;
+        assert!(res.is_ok());
+
+        // Verify the provided token was saved
+        let token_path = nacl_dir.join("token");
+        assert!(token_path.exists());
+        let token_content = fs::read_to_string(token_path).unwrap();
+        assert_eq!(token_content, provided_token);
+
+        // Verify identity.pem was still auto-generated
+        let identity_path = nacl_dir.join("identity.pem");
+        assert!(identity_path.exists());
     }
 
     #[tokio::test]

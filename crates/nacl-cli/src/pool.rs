@@ -250,6 +250,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_forbidden_transaction_keywords() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let pool = PostgresExecutor::new("postgres://postgres:postgres@localhost:5432/postgres", 1)
             .unwrap();
         let err = pool
@@ -271,6 +272,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_allowed_substrings_in_identifiers() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let pool = PostgresExecutor::new("postgres://postgres:postgres@localhost:5432/postgres", 1)
             .unwrap();
         // This fails at connection time, not at the validation step, which means validation passed!

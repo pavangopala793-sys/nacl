@@ -14,6 +14,9 @@ tracing-subscriber = { version = "0.3", features = ["json"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 jsonwebtoken = "9.3.0"
+aes-gcm = "0.10.3"
+sha2 = "0.10"
+hex = "0.4"
 nacl-engine = { path = "../nacl-engine" }
 nacl-sal = { path = "../nacl-sal" }
 async-trait = "0.1"
@@ -24,6 +27,8 @@ sqlparser = { version = "0.62.0", features = ["visitor"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 rustls-native-certs = "0.8"
 tokio-postgres-rustls = "0.13.0"
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio-rustls", "chrono", "json"] }
+tower-http = { version = "0.6.11", features = ["cors"] }
 
 [lints]
 workspace = true

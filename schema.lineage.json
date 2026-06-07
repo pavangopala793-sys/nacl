@@ -1,4 +1,10 @@
 {
   "lineage_version": "1.0",
+  "governance_configuration": {
+    "min_signatures_required": 1,
+    "trusted_admin_public_keys": [
+      "db10b41a8bfeefffa29bd631aeb5926d0af4b625e00dcd2a894998fc516ef433"
+    ]
+  },
   "epochs": []
 }

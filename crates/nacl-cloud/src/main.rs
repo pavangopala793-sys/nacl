@@ -19,6 +19,7 @@ use tracing_subscriber::FmtSubscriber;
 
 pub mod auth;
 mod pool;
+pub mod telemetry_api;
 
 fn is_valid_identifier(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
@@ -144,7 +145,7 @@ async fn handle_plan(
     _agent_token: auth::AgentExtracted,
     Json(payload): Json<PlanRequest>,
 ) -> Result<Response, (StatusCode, &'static str)> {
-    let permit = state
+    let _permit = state
         .cpu_semaphore
         .clone()
         .try_acquire_owned()
@@ -155,30 +156,23 @@ async fn handle_plan(
 
     let trusted_ledger = state.trusted_ledger.clone();
 
-    let plan = tokio::task::spawn_blocking(move || {
-        let _guard = permit;
-        let engine = nacl_engine::NaclEngine::<nacl_engine::StatelessStorage>::default();
+    let engine = nacl_engine::NaclEngine::<nacl_engine::StatelessStorage>::default();
 
-        let lineage_epoch_hash =
-            trusted_ledger.epochs.last().map_or("genesis", |e| e.schema_hash.as_str());
+    let lineage_epoch_hash =
+        trusted_ledger.epochs.last().map_or("genesis", |e| e.schema_hash.as_str());
 
-        engine
-            .plan(
-                &payload.schema_infra,
-                &execution_id_for_task,
-                &environment_for_task,
-                lineage_epoch_hash,
-            )
-            .map_err(|e| {
-                tracing::error!("AST/Plan error: {:?}", e);
-                (StatusCode::BAD_REQUEST, "Plan generation failed")
-            })
-    })
-    .await
-    .map_err(|e| {
-        tracing::error!("tokio spawn_blocking error: {:?}", e);
-        (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
-    })??;
+    let plan = engine
+        .plan(
+            &payload.schema_infra,
+            &execution_id_for_task,
+            &environment_for_task,
+            lineage_epoch_hash,
+        )
+        .await
+        .map_err(|e| {
+            tracing::error!("AST/Plan error: {:?}", e);
+            (StatusCode::BAD_REQUEST, "Plan generation failed")
+        })?;
 
     let body =
         plan.telemetry_json.map_or_else(|| axum::body::Body::from("{}"), axum::body::Body::from);
@@ -200,7 +194,7 @@ async fn handle_apply(
         return Err((StatusCode::BAD_REQUEST, "Too many signatures"));
     }
 
-    let permit = state
+    let _permit = state
         .cpu_semaphore
         .clone()
         .try_acquire_owned()
@@ -224,89 +218,83 @@ async fn handle_apply(
         return Err((StatusCode::CONFLICT, "Execution ID already processed"));
     }
 
-    let outbox_payload = tokio::task::spawn_blocking(move || {
-        let is_sre = agent_token.claims.has_role("ROLE_SRE");
-        let _guard = permit;
-        let bypass =
-            nacl_engine::scheduler::BreakGlassScheduler::extract_bypass_tag(&payload.schema_infra);
-        if bypass.is_some() {
+    let is_sre = agent_token.claims.has_role("ROLE_SRE");
+    let bypass =
+        nacl_engine::scheduler::BreakGlassScheduler::extract_bypass_tag(&payload.schema_infra);
+    if bypass.is_some() {
+        tracing::warn!(
+            audit_event = "BREAKGLASS_BYPASS",
+            execution_id = %execution_id_for_task,
+            environment = %environment_for_task,
+            actor = %payload.signatures.first().map_or("unknown", |s| s.0.as_str()),
+            justification = "Emergency break-glass bypass tag detected",
+            signature = %payload.signatures.first().map_or("unknown", |s| s.1.as_str()),
+            timestamp = %expires_at_for_task,
+            "Emergency break-glass bypass tag detected in schema payload."
+        );
+    }
+    let lineage_epoch_hash =
+        trusted_ledger.epochs.last().map_or("genesis", |e| e.schema_hash.as_str());
+    let canonical_payload = format!(
+        "{}|{}|{}|{}|{}",
+        nacl_engine::LineageLedger::hash_schema(&payload.schema_infra),
+        environment_for_task,
+        execution_id_for_task,
+        lineage_epoch_hash,
+        expires_at_for_task
+    );
+    let commit_payload = canonical_payload.as_bytes();
+
+    match nacl_engine::NaclGovernanceGate::verify_signature_bundle(
+        &trusted_ledger,
+        commit_payload,
+        payload.signatures.clone(),
+        true,
+        bypass,
+    ) {
+        Ok(()) => {}
+        Err(nacl_engine::error::LedgerError::EmergencyBypassTriggered { .. }) => {
             tracing::warn!(
-                audit_event = "BREAKGLASS_BYPASS",
-                execution_id = %execution_id_for_task,
-                environment = %environment_for_task,
-                actor = %payload.signatures.first().map_or("unknown", |s| s.0.as_str()),
-                justification = "Emergency break-glass bypass tag detected",
-                signature = %payload.signatures.first().map_or("unknown", |s| s.1.as_str()),
-                timestamp = %expires_at_for_task,
-                "Emergency break-glass bypass tag detected in schema payload."
+                "Governance execution explicitly bypassed via Emergency Break-Glass tag."
             );
         }
-        let lineage_epoch_hash =
-            trusted_ledger.epochs.last().map_or("genesis", |e| e.schema_hash.as_str());
-        let canonical_payload = format!(
-            "{}|{}|{}|{}|{}",
-            nacl_engine::LineageLedger::hash_schema(&payload.schema_infra),
-            environment_for_task,
-            execution_id_for_task,
+        Err(e) => {
+            tracing::error!("Governance/Quorum error: {:?}", e);
+            return Err((StatusCode::FORBIDDEN, "Governance validation failed"));
+        }
+    }
+
+    // Generate the physical mutation plan
+    let engine = nacl_engine::NaclEngine::<nacl_engine::StatelessStorage>::default();
+
+    let plan = engine
+        .plan(
+            &payload.schema_infra,
+            &execution_id_for_task,
+            &environment_for_task,
             lineage_epoch_hash,
-            expires_at_for_task
-        );
-        let commit_payload = canonical_payload.as_bytes();
+        )
+        .await
+        .map_err(|e| {
+            tracing::error!("Apply execution plan generation failed: {:?}", e);
+            (StatusCode::BAD_REQUEST, "Apply execution plan failed")
+        })?;
 
-        match nacl_engine::NaclGovernanceGate::verify_signature_bundle(
-            &trusted_ledger,
-            commit_payload,
-            payload.signatures.clone(),
-            true,
-            bypass,
-        ) {
-            Ok(()) => {}
-            Err(nacl_engine::error::LedgerError::EmergencyBypassTriggered { .. }) => {
-                tracing::warn!("Governance execution explicitly bypassed via Emergency Break-Glass tag.");
-            }
-            Err(e) => {
-                tracing::error!("Governance/Quorum error: {:?}", e);
-                return Err((StatusCode::FORBIDDEN, "Governance validation failed"));
-            }
-        }
+    let risk_score = plan.calculate_blast_radius(&engine.storage).await.map(|(score, _)| score).unwrap_or(1000.0);
+    if risk_score > 20.0 && !is_sre {
+        tracing::error!("Autonomous execution blocked. Score {} > 20.0", risk_score);
+        return Err((StatusCode::FORBIDDEN, "CRITICAL RISK: Autonomous execution blocked. SRE Approval Required for Risk Score > 20.0"));
+    }
 
-        // Generate the physical mutation plan
-        let engine = nacl_engine::NaclEngine::<nacl_engine::StatelessStorage>::default();
-
-        let plan = engine
-            .plan(
-                &payload.schema_infra,
-                &execution_id_for_task,
-                &environment_for_task,
-                lineage_epoch_hash,
-            )
-            .map_err(|e| {
-                tracing::error!("Apply execution plan generation failed: {:?}", e);
-                (StatusCode::BAD_REQUEST, "Apply execution plan failed")
-            })?;
-
-        let risk_score = plan.calculate_blast_radius();
-        if risk_score > 20.0 && !is_sre {
-            tracing::error!("Autonomous execution blocked. Score {} > 20.0", risk_score);
-            return Err((StatusCode::FORBIDDEN, "CRITICAL RISK: Autonomous execution blocked. SRE Approval Required for Risk Score > 20.0"));
-        }
-
-        let plan_sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect {});
-        let outbox = OutboxPayload {
-            schema_infra: payload.schema_infra,
-            signatures: payload.signatures,
-            execution_id: execution_id_for_task,
-            environment: environment_for_task,
-            expires_at: expires_at_for_task,
-            sql: plan_sql,
-        };
-        Ok::<_, (StatusCode, &'static str)>(outbox)
-    })
-    .await
-    .map_err(|e| {
-        tracing::error!("tokio spawn_blocking error: {:?}", e);
-        (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
-    })??;
+    let plan_sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect {});
+    let outbox_payload = OutboxPayload {
+        schema_infra: payload.schema_infra,
+        signatures: payload.signatures,
+        execution_id: execution_id_for_task,
+        environment: environment_for_task,
+        expires_at: expires_at_for_task,
+        sql: plan_sql,
+    };
 
     // Detach DB execution from the network request lifecycle to prevent cancellation/corruption
     let tmp_outbox_path = format!(".nacl_outbox/{}.tmp", validated_headers.execution_id);
@@ -373,6 +361,7 @@ struct AppState {
 #[allow(clippy::case_sensitive_file_extension_comparisons)]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Initialize structured JSON logging
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let subscriber = FmtSubscriber::builder().json().with_max_level(Level::INFO).finish();
     tracing::subscriber::set_global_default(subscriber)?;
 
@@ -543,12 +532,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                     let engine = nacl_engine::NaclEngine::<
                                         nacl_engine::StatelessStorage,
                                     >::default();
-                                    if let Ok(plan) = engine.plan(
-                                        &payload.schema_infra,
-                                        &payload.execution_id,
-                                        &payload.environment,
-                                        lineage_epoch_hash,
-                                    ) {
+                                    if let Ok(plan) = engine
+                                        .plan(
+                                            &payload.schema_infra,
+                                            &payload.execution_id,
+                                            &payload.environment,
+                                            lineage_epoch_hash,
+                                        )
+                                        .await
+                                    {
                                         let regenerated_sql = plan.compile_mutations(
                                             &nacl_engine::compiler::dialect::PostgresDialect {},
                                         );
@@ -593,10 +585,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         api_token,
     };
 
+    use tower_http::cors::{Any, CorsLayer};
+    let cors = CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any);
+
     let api_router = Router::new()
         .route("/v1/status", get(|| async { "API is protected" }))
         .route("/v1/plan", post(handle_plan))
         .route("/v1/apply", post(handle_apply))
+        .route("/v1/telemetry/aggregate", get(telemetry_api::handle_telemetry_aggregate))
+        .route("/v1/telemetry/executions", get(telemetry_api::handle_telemetry_executions))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024))
         .layer(
             tower::ServiceBuilder::new()
@@ -621,7 +618,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .route("/healthz", get(healthz))
         .route("/ready", get(ready))
         .nest("/api", api_router)
-        .with_state(state.clone());
+        .with_state(state.clone())
+        .layer(cors);
 
     // Bind to 0.0.0.0:8080
     let addr = SocketAddr::from(([0, 0, 0, 0], 8080));

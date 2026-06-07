@@ -321,8 +321,9 @@ use crate::compiler::plan::ExecutionPlan;
 use nacl_sal::SalError;
 
 pub struct StatelessStorage;
+#[async_trait::async_trait]
 impl StorageAbstraction for StatelessStorage {
-    fn query(&self, _q: &str) -> Result<String, SalError> {
+    async fn query(&self, _q: &str) -> Result<String, SalError> {
         Ok(String::new())
     }
 }
@@ -335,7 +336,7 @@ impl Default for NaclEngine<StatelessStorage> {
 
 impl<S: StorageAbstraction> NaclEngine<S> {
     #[allow(clippy::too_many_lines, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
-    pub fn plan(
+    pub async fn plan(
         &self,
         source_code: &str,
         execution_id: &str,
@@ -428,7 +429,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
 
         telemetry.record_sort_complete();
 
-        let blast_score = plan.calculate_blast_radius();
+        let blast_score = plan.calculate_blast_radius(&self.storage).await.map(|(score, _)| score).unwrap_or(1000.0);
         let risk_level = if blast_score <= 20.0 {
             crate::telemetry::BlastRadiusLevel::Trivial
         } else if blast_score <= 100.0 {
@@ -632,16 +633,17 @@ mod tests {
     }
 
     struct MockStorage;
+    #[async_trait::async_trait]
     impl StorageAbstraction for MockStorage {
-        fn query(&self, _query_string: &str) -> Result<String, nacl_sal::SalError> {
+        async fn query(&self, _query_string: &str) -> Result<String, nacl_sal::SalError> {
             Ok("mocked".to_string())
         }
     }
 
-    #[test]
-    fn test_mock_storage() {
+    #[tokio::test]
+    async fn test_mock_storage() {
         let storage = MockStorage;
-        assert_eq!(storage.query("").unwrap(), "mocked");
+        assert_eq!(storage.query("").await.unwrap(), "mocked");
     }
 
     #[test]
@@ -762,26 +764,26 @@ mod tests {
         assert!(result.unwrap_err().contains("Nacl Governance Gateway triggered rollback"));
     }
 
-    #[test]
-    fn test_plan_error_on_lexer_error() {
+    #[tokio::test]
+    async fn test_plan_error_on_lexer_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("/* unclosed block", "test", "test", "test");
+        let res = engine.plan("/* unclosed block", "test", "test", "test").await;
         assert!(res.is_err());
     }
 
-    #[test]
-    fn test_plan_error_on_parse_error() {
+    #[tokio::test]
+    async fn test_plan_error_on_parse_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("table {", "test", "test", "test");
+        let res = engine.plan("table {", "test", "test", "test").await;
         assert!(res.is_err());
     }
-    #[test]
-    fn test_nacl_engine_plan_multiple() {
+    #[tokio::test]
+    async fn test_nacl_engine_plan_multiple() {
         let engine = NaclEngine::default();
         let source = "table users { column id int column name varchar } table posts { column title varchar }";
-        let plan = engine.plan(source, "test", "test", "test").unwrap();
+        let plan = engine.plan(source, "test", "test", "test").await.unwrap();
         let sql = plan.render_diff();
         assert!(sql.contains("users"));
         assert!(sql.contains("posts"));
