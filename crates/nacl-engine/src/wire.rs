@@ -87,7 +87,7 @@ mod tests {
     fn test_parse_query() {
         let mut packet = vec![b'Q', 0, 0, 0, 10];
         packet.extend_from_slice(b"BEGIN\0");
-        
+
         let _gate = PgConnectionGate::new();
         let (rem, msg) = parse_pg_message(&packet).unwrap();
         assert!(rem.is_empty());
@@ -103,7 +103,7 @@ mod tests {
         let mut begin_packet = vec![b'Q', 0, 0, 0, 10];
         begin_packet.extend_from_slice(b"BEGIN\0");
         gate.process_packet(&begin_packet).unwrap();
-        
+
         assert!(!gate.is_safe_to_swap());
 
         // Construct COMMIT packet

@@ -104,6 +104,7 @@ pub struct EmergencyBypassMetadata {
 }
 pub mod error;
 pub mod governance;
+pub mod prewarm;
 pub mod scheduler;
 pub mod telemetry;
 pub mod wire;
