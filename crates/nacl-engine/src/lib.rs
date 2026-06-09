@@ -106,6 +106,7 @@ pub mod error;
 pub mod governance;
 pub mod scheduler;
 pub mod telemetry;
+pub mod wire;
 pub mod compiler {
     pub mod chunking;
     pub mod dialect;

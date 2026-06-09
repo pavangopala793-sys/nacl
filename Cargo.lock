@@ -1786,6 +1786,7 @@ dependencies = [
  "hex",
  "libc",
  "nacl-sal",
+ "nom",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
