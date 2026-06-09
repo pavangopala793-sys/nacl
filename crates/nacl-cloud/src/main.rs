@@ -250,7 +250,7 @@ async fn handle_apply(
         commit_payload,
         payload.signatures.clone(),
         true,
-        bypass,
+        bypass.clone(),
     ) {
         Ok(()) => {}
         Err(nacl_engine::error::LedgerError::EmergencyBypassTriggered { .. }) => {
@@ -280,7 +280,8 @@ async fn handle_apply(
             (StatusCode::BAD_REQUEST, "Apply execution plan failed")
         })?;
 
-    let risk_score = plan.calculate_blast_radius(&engine.storage).await.map(|(score, _)| score).unwrap_or(1000.0);
+    let risk_score =
+        plan.calculate_blast_radius(&engine.storage).await.map_or(1000.0, |(score, _)| score);
     if risk_score > 20.0 && !is_sre {
         tracing::error!("Autonomous execution blocked. Score {} > 20.0", risk_score);
         return Err((StatusCode::FORBIDDEN, "CRITICAL RISK: Autonomous execution blocked. SRE Approval Required for Risk Score > 20.0"));
@@ -329,6 +330,29 @@ async fn handle_apply(
         return Err((StatusCode::INTERNAL_SERVER_ERROR, "Outbox unavailable"));
     }
 
+    let is_purely_finops = !plan.is_structural();
+    if is_purely_finops && risk_score > 50.0 && bypass.is_none() {
+        tracing::info!(
+            "FinOps Smart Scheduling: Delaying execution of {} to 3:00 AM.",
+            validated_headers.execution_id
+        );
+        if let Ok(redis_client) = redis::Client::open("redis://127.0.0.1:6379/") {
+            if let Ok(mut redis_conn) = redis_client.get_multiplexed_async_connection().await {
+                let _: () =
+                    redis::AsyncCommands::lpush(&mut redis_conn, "nacl:hold_queue", &outbox_json)
+                        .await
+                        .unwrap_or(());
+                let message = format!(
+                    "{}: Scheduled for Off-Peak Execution at 3:00 AM",
+                    validated_headers.execution_id
+                );
+                return Ok((StatusCode::ACCEPTED, message).into_response());
+            }
+        }
+        tracing::error!("Redis Hold Queue Unavailable. Execution delayed.");
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "Redis Hold Queue Unavailable"));
+    }
+
     let authorized_execution_token = nacl_sal::auth::SreAdminToken::forge_for_local_sandbox_only();
     if let Err(e) = state.ddl_tx.try_send((
         outbox_payload,
@@ -348,11 +372,12 @@ async fn handle_apply(
 
 #[derive(Clone)]
 #[allow(dead_code)]
-struct AppState {
+pub struct AppState {
     cpu_semaphore: Arc<Semaphore>,
     ddl_tx: tokio::sync::mpsc::Sender<(OutboxPayload, String, nacl_sal::auth::SreAdminToken)>,
     trusted_ledger: Arc<nacl_engine::LineageLedger>,
     db_pool: Arc<pool::PostgresExecutor>,
+    sqlx_pool: sqlx::PgPool,
     api_token: String,
 }
 
@@ -406,8 +431,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         "postgres://postgres:postgres@localhost:5432/postgres".to_string()
     };
     let local_dev = std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true";
-    let Ok(executor_pool) = pool::PostgresExecutor::new(&dsn, 10, local_dev) else {
-        return Err("CRITICAL: Failed to initialize Postgres pool for SAL driver".into());
+    let executor_pool = match pool::PostgresExecutor::new(&dsn, 10, local_dev) {
+        Ok(p) => p,
+        Err(e) => {
+            return Err(
+                format!("CRITICAL: Failed to initialize Postgres pool for SAL driver: {e}").into()
+            )
+        }
     };
     let executor = std::sync::Arc::new(executor_pool);
     let nacl_executor = std::sync::Arc::new(nacl_engine::NaclExecutor::new(executor.clone()));
@@ -501,17 +531,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                     lineage_epoch_hash,
                                     payload.expires_at
                                 );
-                                let sig_verified = match nacl_engine::NaclGovernanceGate::verify_signature_bundle(
-                                    &trusted_ledger_for_recovery,
-                                    canonical_payload.as_bytes(),
-                                    payload.signatures.clone(),
-                                    true,
-                                    bypass,
-                                ) {
-                                    Ok(()) => true,
-                                    Err(nacl_engine::error::LedgerError::EmergencyBypassTriggered { .. }) => true,
-                                    _ => false,
-                                };
+                                let sig_verified = matches!(
+                                    nacl_engine::NaclGovernanceGate::verify_signature_bundle(
+                                        &trusted_ledger_for_recovery,
+                                        canonical_payload.as_bytes(),
+                                        payload.signatures.clone(),
+                                        true,
+                                        bypass,
+                                    ),
+                                    Ok(()) | Err(nacl_engine::error::LedgerError::EmergencyBypassTriggered { .. })
+                                );
 
                                 if sig_verified {
                                     let now = std::time::SystemTime::now()
@@ -577,22 +606,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     });
 
+    let sqlx_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(50)
+        .connect(&dsn)
+        .await
+        .map_err(|e| format!("CRITICAL: Failed to initialize sqlx pool: {e}"))?;
+
     let state = AppState {
         cpu_semaphore: Arc::new(Semaphore::new(concurrency_limit)),
         ddl_tx,
         trusted_ledger: Arc::new(trusted_ledger),
         db_pool: executor.clone(),
+        sqlx_pool,
         api_token,
     };
 
-    use tower_http::cors::{Any, CorsLayer};
-    let cors = CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any);
+    let cors = tower_http::cors::CorsLayer::new()
+        .allow_origin(tower_http::cors::Any)
+        .allow_methods(tower_http::cors::Any)
+        .allow_headers(tower_http::cors::Any);
 
     let api_router = Router::new()
         .route("/v1/status", get(|| async { "API is protected" }))
         .route("/v1/plan", post(handle_plan))
         .route("/v1/apply", post(handle_apply))
-        .route("/v1/telemetry/aggregate", get(telemetry_api::handle_telemetry_aggregate))
+        .route("/v1/telemetry/performance", get(telemetry_api::handle_telemetry_performance))
+        .route("/v1/telemetry/risk", get(telemetry_api::handle_telemetry_risk))
+        .route("/v1/telemetry/velocity", get(telemetry_api::handle_telemetry_velocity))
+        .route("/v1/telemetry/finops", get(telemetry_api::handle_telemetry_finops))
         .route("/v1/telemetry/executions", get(telemetry_api::handle_telemetry_executions))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024))
         .layer(

@@ -1,0 +1,22 @@
+[package]
+name = "nacl-finops-worker"
+edition.workspace = true
+version.workspace = true
+authors.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = "0.4.45"
+futures = "0.3.32"
+hex.workspace = true
+redis = { version = "0.26", features = ["aio", "tokio-comp"] }
+serde_json.workspace = true
+sha2.workspace = true
+sqlparser = "0.62.0"
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio-rustls", "chrono"] }
+tokio = { workspace = true, features = ["full"] }
+tracing = "0.1.44"
+
+[lints]
+workspace = true

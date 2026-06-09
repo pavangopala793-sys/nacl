@@ -47,7 +47,8 @@ impl ExecutionPlan {
                     name.clone()
                 }
                 SchemaMutation::AddColumn { table_name, .. }
-                | SchemaMutation::DropColumn { table_name, .. } => table_name.clone(),
+                | SchemaMutation::DropColumn { table_name, .. }
+                | SchemaMutation::ChunkedUpdate { table_name, .. } => table_name.clone(),
             })
             .next()
             .unwrap_or_default();
@@ -127,7 +128,8 @@ impl ExecutionPlan {
                     name.as_str()
                 }
                 SchemaMutation::AddColumn { table_name, .. }
-                | SchemaMutation::DropColumn { table_name, .. } => table_name.as_str(),
+                | SchemaMutation::DropColumn { table_name, .. }
+                | SchemaMutation::ChunkedUpdate { table_name, .. } => table_name.as_str(),
             })
             .collect()
     }
@@ -177,6 +179,12 @@ impl ExecutionPlan {
     }
 
     #[must_use]
+    #[allow(clippy::redundant_closure_for_method_calls)]
+    pub fn is_structural(&self) -> bool {
+        self.mutations.iter().any(|m| m.is_structural())
+    }
+
+    #[must_use]
     pub fn render_diff(&self) -> String {
         use std::fmt::Write;
         if self.mutations.is_empty() {
@@ -197,6 +205,10 @@ impl ExecutionPlan {
                 }
                 SchemaMutation::DropColumn { table_name, column_name } => {
                     let _ = writeln!(diff, "  - DROP Column '{column_name}' from '{table_name}'");
+                }
+                SchemaMutation::ChunkedUpdate { table_name, chunk_size } => {
+                    let _ =
+                        writeln!(diff, "  ~ CHUNKED UPDATE on '{table_name}' (Size: {chunk_size})");
                 }
             }
         }
@@ -289,5 +301,17 @@ COMMIT;
         let diff = plan.render_diff();
         let expected = "  + CREATE Table 'users'\n  - DROP Table 'users'\n  + ADD Column 'email' to 'users'\n  - DROP Column 'email' from 'users'";
         assert_eq!(diff, expected);
+    }
+
+    #[test]
+    fn test_execution_plan_is_structural() {
+        let mut plan_non_structural = ExecutionPlan::new();
+        plan_non_structural
+            .push(SchemaMutation::ChunkedUpdate { table_name: "x".into(), chunk_size: 1 });
+        assert!(!plan_non_structural.is_structural());
+
+        let mut plan_structural = ExecutionPlan::new();
+        plan_structural.push(SchemaMutation::CreateTable { name: "x".into() });
+        assert!(plan_structural.is_structural());
     }
 }

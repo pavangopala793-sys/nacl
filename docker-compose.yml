@@ -4,6 +4,12 @@ services:
   postgres:
     image: postgres:15-alpine
     container_name: nacl_telemetry_db
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
     environment:
       POSTGRES_USER: nacl_engine_user
       POSTGRES_PASSWORD: nacl_password
@@ -21,6 +27,11 @@ services:
   redis:
     image: redis:7-alpine
     container_name: nacl_telemetry_broker
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /data
     ports:
       - "6379:6379"
     healthcheck:

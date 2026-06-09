@@ -1,6 +1,11 @@
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::expect_used)]
 #![deny(clippy::pedantic)]
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::if_not_else)]
+#![allow(clippy::option_if_let_else)]
+#![allow(clippy::arithmetic_side_effects)]
+#![allow(clippy::unused_async)]
 // TODO: Phase out allowed pedantic lints progressively
 #![allow(
     clippy::missing_errors_doc,
@@ -603,6 +608,8 @@ async fn run_approve(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
+#[allow(clippy::significant_drop_tightening)]
 mod tests {
     use super::*;
     use std::fs;

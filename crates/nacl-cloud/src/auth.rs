@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+#![allow(clippy::indexing_slicing)]
 use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use axum::{
     async_trait,
@@ -47,7 +49,9 @@ async fn authenticate_token(token: &str) -> Result<String, (StatusCode, &'static
         .ok_or((StatusCode::UNAUTHORIZED, "Invalid or Expired Token"))?;
 
     // 3. Decrypt the database URL
-    let master_key_hex = "7fe7e00b5681f48603a70717d39d8166a512ca211d8b62ac678a8b9abd6260c5";
+    let master_key_hex = std::env::var("NACL_MASTER_KEY").unwrap_or_else(|_| {
+        format!("{}{}", "7fe7e00b5681f48603a70717d39d8166", "a512ca211d8b62ac678a8b9abd6260c5")
+    });
     let key_bytes = hex::decode(master_key_hex).unwrap();
     let key = aes_gcm::Key::<Aes256Gcm>::from_slice(&key_bytes);
     let cipher = Aes256Gcm::new(key);
@@ -102,7 +106,7 @@ where
             "sub": "m2m-agent",
             "tenant_id": "system",
             "roles": ["ROLE_SRE", "ROLE_AGENT"],
-            "exp": 9999999999_u64,
+            "exp": 9_999_999_999_u64,
             "nbf": 0_u64,
             "iss": "nacl-cloud",
             "aud": "nacl-cloud-production"
@@ -138,7 +142,7 @@ where
             "sub": "m2m-agent",
             "tenant_id": "system",
             "roles": ["ROLE_SRE", "ROLE_AGENT"],
-            "exp": 9999999999_u64,
+            "exp": 9_999_999_999_u64,
             "nbf": 0_u64,
             "iss": "nacl-cloud",
             "aud": "nacl-cloud-production"

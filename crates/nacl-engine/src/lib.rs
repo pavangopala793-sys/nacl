@@ -107,10 +107,13 @@ pub mod governance;
 pub mod scheduler;
 pub mod telemetry;
 pub mod compiler {
+    pub mod chunking;
     pub mod dialect;
+    pub mod finops;
     pub mod graph;
     pub mod mutation;
     pub mod parser;
+    pub mod pass;
     pub mod plan;
     pub mod tokenizer;
 }
@@ -350,7 +353,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
         let root = parser
             .parse_schema()
             .map_err(|e| crate::error::LedgerError::Governance(format!("Parse error: {e:?}")))?;
-        let parse_result = parser.finish(vec![]);
+        let mut parse_result = parser.finish(vec![]);
 
         if !parse_result.errors.is_empty() {
             return Err(crate::error::LedgerError::Governance(format!(
@@ -358,6 +361,34 @@ impl<S: StorageAbstraction> NaclEngine<S> {
                 parse_result.errors
             )));
         }
+
+        let mut total_reclaimed_bytes = 0;
+
+        // --- COMPILER PASS ARCHITECTURE ---
+        let passes: Vec<Box<dyn crate::compiler::pass::AstPass>> = vec![
+            Box::new(crate::compiler::finops::PaddingOptimizer),
+            Box::new(crate::compiler::chunking::ChunkedUpdatePass),
+            // Future passes like SecurityScanner, LinterPass, etc. can be pushed here.
+        ];
+
+        let mut current_table_opt = root;
+        let mut pass_context = crate::compiler::pass::PassContext::new();
+
+        while let Some(table_id) = current_table_opt {
+            for pass in &passes {
+                pass.run(&mut parse_result.arena, table_id, &mut pass_context);
+            }
+
+            if let Some(crate::compiler::parser::AstNode::Table { next, .. }) =
+                parse_result.arena.get(table_id)
+            {
+                current_table_opt = *next;
+            } else {
+                break;
+            }
+        }
+
+        let total_reclaimed_bytes_per_row = pass_context.reclaimed_bytes;
 
         telemetry.record_frontend_complete();
 
@@ -429,7 +460,12 @@ impl<S: StorageAbstraction> NaclEngine<S> {
 
         telemetry.record_sort_complete();
 
-        let blast_score = plan.calculate_blast_radius(&self.storage).await.map(|(score, _)| score).unwrap_or(1000.0);
+        let blast_score =
+            plan.calculate_blast_radius(&self.storage).await.map_or(1000.0, |(score, stats)| {
+                // If we know the row count, we can calculate the true byte savings
+                total_reclaimed_bytes += total_reclaimed_bytes_per_row * stats.row_count;
+                score
+            });
         let risk_level = if blast_score <= 20.0 {
             crate::telemetry::BlastRadiusLevel::Trivial
         } else if blast_score <= 100.0 {
@@ -450,6 +486,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
             plan.created_or_dropped_tables_count(),
             plan.heavy_rewrites_detected(),
             plan.infrastructure_exclusive_locks().into_iter().map(String::from).collect(),
+            total_reclaimed_bytes,
         ) {
             plan.telemetry_json = Some(telemetry_json);
         }

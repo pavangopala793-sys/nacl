@@ -38,6 +38,7 @@ pub struct NaclTelemetryFrame<'a> {
     pub lineage_epoch_hash: Cow<'a, str>,
     pub compiler_metrics: CompilerSpans,
     pub blast_radius: BlastRadiusMatrix,
+    pub reclaimed_bytes: u64,
 }
 
 pub struct TelemetryTracker {
@@ -72,6 +73,7 @@ impl TelemetryTracker {
         tables_count: usize,
         rewrites: bool,
         locked_entities: Vec<String>,
+        reclaimed_bytes: u64,
     ) -> Result<String, serde_json::Error> {
         let now = Instant::now();
         let f_done = self.frontend_done.unwrap_or(now);
@@ -100,6 +102,7 @@ impl TelemetryTracker {
                 heavy_rewrites_detected: rewrites,
                 infrastructure_exclusive_locks: locked_entities,
             },
+            reclaimed_bytes,
         };
 
         // Serialize cleanly without panicking

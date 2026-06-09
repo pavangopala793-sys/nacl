@@ -29,6 +29,7 @@ rustls-native-certs = "0.8"
 tokio-postgres-rustls = "0.13.0"
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio-rustls", "chrono", "json"] }
 tower-http = { version = "0.6.11", features = ["cors"] }
+redis = { version = "0.26", features = ["aio", "tokio-comp"] }
 
 [lints]
 workspace = true

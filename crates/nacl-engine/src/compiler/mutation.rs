@@ -19,6 +19,7 @@ pub enum SchemaMutation {
     DropTable { name: String },
     AddColumn { table_name: String, column_name: String, data_type: ColumnType },
     DropColumn { table_name: String, column_name: String },
+    ChunkedUpdate { table_name: String, chunk_size: usize },
 }
 
 impl SchemaMutation {
@@ -30,9 +31,21 @@ impl SchemaMutation {
         let action_severity = match self {
             Self::CreateTable { .. } | Self::AddColumn { .. } => 1.0, // Create
             Self::DropTable { .. } | Self::DropColumn { .. } => 5.0,  // Delete
+            Self::ChunkedUpdate { .. } => 2.0, // High CPU impact if unchunked, moderate if chunked
         };
 
         action_severity * resource_criticality
+    }
+
+    #[must_use]
+    pub const fn is_structural(&self) -> bool {
+        match self {
+            Self::CreateTable { .. }
+            | Self::DropTable { .. }
+            | Self::AddColumn { .. }
+            | Self::DropColumn { .. } => true,
+            Self::ChunkedUpdate { .. } => false,
+        }
     }
 }
 
@@ -72,6 +85,16 @@ impl<D: DialectTranslator> DdlCompiler<D> for SchemaMutation {
                 buffer.push_str(&safe_column);
                 buffer.push(';');
             }
+            Self::ChunkedUpdate { table_name, chunk_size } => {
+                // The actual SQL loop is handled by the Rust runtime worker using the transactional cursor architecture.
+                // This acts as a placeholder execution plan signal.
+                let safe_table = dialect.quote_identifier(table_name);
+                buffer.push_str("-- NACL-50 CHUNKED UPDATE SIGNAL FOR: ");
+                buffer.push_str(&safe_table);
+                buffer.push_str(" CHUNK_SIZE: ");
+                buffer.push_str(&chunk_size.to_string());
+                buffer.push_str(";\n");
+            }
         }
     }
 }
@@ -103,5 +126,25 @@ mod tests {
             column_name: "id".to_string(),
         };
         assert_eq!(drop_col.compile(&pg), "ALTER TABLE \"orders\" DROP COLUMN \"id\";");
+    }
+
+    #[test]
+    fn test_schema_mutation_is_structural() {
+        let chunked_mut =
+            SchemaMutation::ChunkedUpdate { table_name: "users".to_string(), chunk_size: 5000 };
+        assert!(!chunked_mut.is_structural());
+
+        let add_col = SchemaMutation::AddColumn {
+            table_name: "users".to_string(),
+            column_name: "email".to_string(),
+            data_type: ColumnType::String(None),
+        };
+        assert!(add_col.is_structural());
+
+        let create_table = SchemaMutation::CreateTable { name: "users".to_string() };
+        assert!(create_table.is_structural());
+
+        let drop_table = SchemaMutation::DropTable { name: "users".to_string() };
+        assert!(drop_table.is_structural());
     }
 }

@@ -16,16 +16,50 @@ pub struct NodeId(pub u32);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AstNode<'a> {
-    Literal { value: &'a str, span: Span },
-    Identifier { name: &'a str, span: Span },
-    BinaryOp { left: NodeId, operator: u8, right: NodeId, span: Span },
-    Table { name: NodeId, body: Option<NodeId>, next: Option<NodeId>, span: Span },
-    Column { name: NodeId, data_type: NodeId, next: Option<NodeId>, span: Span },
+    Literal {
+        value: &'a str,
+        span: Span,
+    },
+    Identifier {
+        name: &'a str,
+        span: Span,
+    },
+    BinaryOp {
+        left: NodeId,
+        operator: u8,
+        right: NodeId,
+        span: Span,
+    },
+    Table {
+        name: NodeId,
+        body: Option<NodeId>,
+        next: Option<NodeId>,
+        span: Span,
+    },
+    Column {
+        name: NodeId,
+        data_type: NodeId,
+        next: Option<NodeId>,
+        span: Span,
+    },
+    Update {
+        table: NodeId,
+        assignments: Option<NodeId>,
+        r#where: Option<NodeId>,
+        limit: Option<NodeId>,
+        span: Span,
+    },
+    Assignment {
+        column: NodeId,
+        value: NodeId,
+        next: Option<NodeId>,
+        span: Span,
+    },
 }
 
 const _: () = assert!(
-    std::mem::size_of::<AstNode>() <= 32,
-    "AstNode exceeded 32 bytes. CPU cache locality compromised."
+    std::mem::size_of::<AstNode>() <= 40,
+    "AstNode exceeded 40 bytes. CPU cache locality compromised."
 );
 
 #[derive(Debug, Default)]
@@ -502,7 +536,9 @@ impl<'a> Parser<'a> {
             | AstNode::Identifier { span, .. }
             | AstNode::BinaryOp { span, .. }
             | AstNode::Table { span, .. }
-            | AstNode::Column { span, .. } => *span,
+            | AstNode::Column { span, .. }
+            | AstNode::Update { span, .. }
+            | AstNode::Assignment { span, .. } => *span,
         };
 
         let left_node = self.arena.get(left).ok_or(ParseError::UnexpectedEOF)?;
@@ -511,7 +547,9 @@ impl<'a> Parser<'a> {
             | AstNode::Identifier { span, .. }
             | AstNode::BinaryOp { span, .. }
             | AstNode::Table { span, .. }
-            | AstNode::Column { span, .. } => *span,
+            | AstNode::Column { span, .. }
+            | AstNode::Update { span, .. }
+            | AstNode::Assignment { span, .. } => *span,
         };
 
         let span = Span { start: left_span.start, end: right_span.end };

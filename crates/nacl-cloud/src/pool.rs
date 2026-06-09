@@ -130,13 +130,19 @@ impl PostgresExecutor {
             rustls::ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth()
         };
 
-        let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls_config);
-
-        let pool = cfg
-            .create_pool(Some(Runtime::Tokio1), connector)
-            .map_err(|e| format!("Failed to initialize connection pool: {e}"))?;
-
-        Ok(Self { pool })
+        if local_dev {
+            cfg.url = Some(dsn.to_string());
+            let pool = cfg
+                .create_pool(Some(Runtime::Tokio1), deadpool_postgres::tokio_postgres::NoTls)
+                .map_err(|e| format!("Failed to initialize connection pool: {e}"))?;
+            Ok(Self { pool })
+        } else {
+            let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls_config);
+            let pool = cfg
+                .create_pool(Some(Runtime::Tokio1), connector)
+                .map_err(|e| format!("Failed to initialize connection pool: {e}"))?;
+            Ok(Self { pool })
+        }
     }
 }
 

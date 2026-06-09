@@ -10,7 +10,6 @@ license.workspace = true
 chrono = "0.4.45"
 futures = "0.3.32"
 redis = { version = "0.26", features = ["aio", "tokio-comp"] }
-serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio-rustls", "chrono"] }
 tokio = { workspace = true, features = ["full"] }
