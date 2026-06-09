@@ -106,6 +106,7 @@ pub mod error;
 pub mod governance;
 pub mod prewarm;
 pub mod scheduler;
+pub mod shadow;
 pub mod telemetry;
 pub mod wire;
 pub mod compiler {
