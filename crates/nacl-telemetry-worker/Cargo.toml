@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+dotenvy.workspace = true
 chrono = "0.4.45"
 futures = "0.3.32"
 redis = { version = "0.26", features = ["aio", "tokio-comp"] }

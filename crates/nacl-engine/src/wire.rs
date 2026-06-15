@@ -27,8 +27,8 @@ pub fn parse_pg_message(input: &[u8]) -> IResult<&[u8], PgMessage<'_>> {
 
     if msg_type == b'Q' {
         // Query message: string ending in \0
-        let query_bytes = if !payload.is_empty() && payload[payload.len() - 1] == 0 {
-            &payload[..payload.len() - 1]
+        let query_bytes = if payload.last() == Some(&0) {
+            payload.get(..payload.len().saturating_sub(1)).map_or(payload, |sub| sub)
         } else {
             payload
         };
@@ -45,7 +45,7 @@ pub struct PgConnectionGate {
 
 impl PgConnectionGate {
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self { state: ConnectionState::Idle }
     }
 
@@ -84,33 +84,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_query() {
+    fn test_parse_query() -> Result<(), String> {
         let mut packet = vec![b'Q', 0, 0, 0, 10];
         packet.extend_from_slice(b"BEGIN\0");
 
         let _gate = PgConnectionGate::new();
-        let (rem, msg) = parse_pg_message(&packet).unwrap();
+        let (rem, msg) = parse_pg_message(&packet).map_err(|e| format!("{e:?}"))?;
         assert!(rem.is_empty());
         assert_eq!(msg, PgMessage::Query("BEGIN"));
+        Ok(())
     }
 
     #[test]
-    fn test_gate_state_machine() {
+    fn test_gate_state_machine() -> Result<(), String> {
         let mut gate = PgConnectionGate::new();
         assert!(gate.is_safe_to_swap());
 
         // Construct BEGIN packet
         let mut begin_packet = vec![b'Q', 0, 0, 0, 10];
         begin_packet.extend_from_slice(b"BEGIN\0");
-        gate.process_packet(&begin_packet).unwrap();
+        gate.process_packet(&begin_packet)?;
 
         assert!(!gate.is_safe_to_swap());
 
         // Construct COMMIT packet
         let mut commit_packet = vec![b'Q', 0, 0, 0, 11];
         commit_packet.extend_from_slice(b"COMMIT\0");
-        gate.process_packet(&commit_packet).unwrap();
+        gate.process_packet(&commit_packet)?;
 
         assert!(gate.is_safe_to_swap());
+        Ok(())
     }
 }

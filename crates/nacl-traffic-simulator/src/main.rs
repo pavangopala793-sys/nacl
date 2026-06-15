@@ -60,6 +60,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     loop {
+        let flag_row = sqlx::query("SELECT is_enabled FROM feature_flags WHERE flag_key = 'traffic_simulation_enabled'")
+            .fetch_optional(&pool)
+            .await;
+
+        let enabled = match flag_row {
+            Ok(Some(row)) => {
+                use sqlx::Row;
+                row.try_get::<bool, _>("is_enabled").unwrap_or(false)
+            }
+            _ => false,
+        };
+
+        if !enabled {
+            println!("Traffic simulation is disabled via feature flag.");
+            tokio::time::sleep(Duration::from_secs(interval_secs)).await;
+            continue;
+        }
+
         let execution_id = format!("exec_sim_{}", rng.next_u32());
         let now = Utc::now();
         let version = "v0.1.0";

@@ -5,7 +5,7 @@ use std::os::unix::io::AsRawFd;
 use std::sync::Arc;
 
 /// Lock-free probabilistic telemetry heatmap
-/// Tracks block_id -> heat/access_count
+/// Tracks `block_id` -> `heat/access_count`
 #[derive(Clone)]
 pub struct CacheHeatmap {
     pub blocks: Arc<DashMap<u64, u32>>,
@@ -28,7 +28,7 @@ impl CacheHeatmap {
     pub fn get_hottest_blocks(&self, limit: usize) -> Vec<u64> {
         let mut items: Vec<_> =
             self.blocks.iter().map(|entry| (*entry.key(), *entry.value())).collect();
-        items.sort_by(|a, b| b.1.cmp(&a.1));
+        items.sort_by_key(|b| std::cmp::Reverse(b.1));
         items.into_iter().take(limit).map(|(k, _)| k).collect()
     }
 }
@@ -63,7 +63,7 @@ pub fn set_thread_io_idle() -> Result<(), std::io::Error> {
     Ok(())
 }
 
-/// Executes parallel asynchronous kernel pre-fetches calling posix_fadvise
+/// Executes parallel asynchronous kernel pre-fetches calling `posix_fadvise`
 /// # Errors
 /// Returns an error if `posix_fadvise` fails
 pub fn prewarm_blocks<F: AsRawFd>(
@@ -111,14 +111,15 @@ mod tests {
     }
 
     #[test]
-    fn test_prewarm_dummy_file() {
+    fn test_prewarm_dummy_file() -> Result<(), std::io::Error> {
         let heatmap = CacheHeatmap::new();
         heatmap.record_access(0);
         let blocks = heatmap.get_hottest_blocks(1);
 
         // Use a temp file for safely testing fd operations
-        let file = tempfile::tempfile().unwrap();
+        let file = tempfile::tempfile()?;
         let result = prewarm_blocks(&file, &blocks, 4096);
         assert!(result.is_ok());
+        Ok(())
     }
 }

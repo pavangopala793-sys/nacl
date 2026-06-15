@@ -2,13 +2,13 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JwtClaims {
-    sub: String,
-    tenant_id: String,
-    roles: Vec<String>,
-    exp: u64,
-    nbf: u64,
-    iss: String,
-    aud: String,
+    pub sub: String,
+    pub tenant_id: String,
+    pub roles: Vec<String>,
+    pub exp: u64,
+    pub nbf: u64,
+    pub iss: String,
+    pub aud: String,
 }
 
 impl JwtClaims {

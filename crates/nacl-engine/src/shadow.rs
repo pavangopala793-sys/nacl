@@ -24,7 +24,7 @@ pub enum SwapError {
 
 impl From<SalError> for SwapError {
     fn from(err: SalError) -> Self {
-        SwapError::Storage(err)
+        Self::Storage(err)
     }
 }
 
@@ -124,13 +124,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_successful_swap() {
+    async fn test_successful_swap() -> Result<(), SwapError> {
         let orchestrator = ShadowSwapOrchestrator::new(MockStorage, true);
         let res = orchestrator.execute_swap(Duration::from_millis(10)).await;
         assert!(res.is_ok());
-        let telemetry = res.unwrap();
+        let telemetry = res?;
         assert!(telemetry.success);
         assert!(!telemetry.fallback_triggered);
         assert_eq!(telemetry.event_type, "gravitas.shadow.resync.swap");
+        Ok(())
     }
 }

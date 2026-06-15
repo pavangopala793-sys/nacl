@@ -107,6 +107,7 @@ pub mod governance;
 pub mod prewarm;
 pub mod scheduler;
 pub mod shadow;
+pub mod sre;
 pub mod telemetry;
 pub mod wire;
 pub mod compiler {

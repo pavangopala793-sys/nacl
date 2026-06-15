@@ -7,8 +7,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Booting nacl-telemetry-worker...");
 
     // 1. Connect to PostgreSQL
-    let db_url = "postgres://nacl_engine_user:nacl_password@127.0.0.1:5432/nacl_telemetry";
-    let pool = PgPoolOptions::new().max_connections(5).connect(db_url).await?;
+    dotenvy::dotenv().ok();
+    let db_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+        "postgres://nacl_engine_user:nacl_password@127.0.0.1:5432/nacl_telemetry".to_string()
+    });
+    let pool = PgPoolOptions::new().max_connections(5).connect(&db_url).await?;
     println!("Connected to PostgreSQL.");
 
     // 2. Run Database Migrations
@@ -16,7 +19,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Schema initialized via sqlx migrations.");
 
     // 3. Connect to Redis PubSub
-    let redis_client = redis::Client::open("redis://127.0.0.1:6379/")?;
+    let redis_url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/".to_string());
+    let redis_client = redis::Client::open(redis_url)?;
     let mut pubsub_conn = redis_client.get_async_connection().await?.into_pubsub();
     pubsub_conn.subscribe("nacl_telemetry_events").await?;
     println!("Subscribed to nacl_telemetry_events queue. Listening for telemetry...");
@@ -39,13 +43,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
             .unwrap_or(0);
 
+            let tenant_id = frame.get("tenant_id").and_then(|v| v.as_str()).unwrap_or("admin");
+
             // 4. Insert into PostgreSQL
             let res = sqlx::query(r"
                 INSERT INTO telemetry_logs (
                     execution_id, timestamp_utc, nacl_engine_version, environment, lineage_epoch_hash,
                     frontend_parse_us, topological_sort_us, ddl_generation_us, total_compilation_us,
-                    risk_level, risk_score, mutated_tables_count, heavy_rewrites_detected, infrastructure_exclusive_locks
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                    risk_level, risk_score, mutated_tables_count, heavy_rewrites_detected, infrastructure_exclusive_locks,
+                    tenant_id
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                 ON CONFLICT (execution_id) DO NOTHING
             ")
             .bind(exec_id)
@@ -62,6 +69,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .bind(mutated_tables_count)
             .bind(blast_radius.and_then(|b| b.get("heavy_rewrites_detected")).and_then(serde_json::Value::as_bool).unwrap_or(false))
             .bind(blast_radius.and_then(|b| b.get("infrastructure_exclusive_locks")).unwrap_or(&serde_json::Value::Null).clone())
+            .bind(tenant_id)
             .execute(&pool)
             .await;
 

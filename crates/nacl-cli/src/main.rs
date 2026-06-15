@@ -94,6 +94,7 @@ enum Commands {
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let cancel_token = CancellationToken::new();
     let cloned_token = cancel_token.clone();
 

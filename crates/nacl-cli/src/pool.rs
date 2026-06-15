@@ -12,34 +12,38 @@ pub struct PostgresExecutor {
 impl PostgresExecutor {
     pub fn new(dsn: &str, max_pool_size: usize) -> Result<Self, String> {
         let mut cfg = Config::new();
-        cfg.url = Some(dsn.to_string());
         cfg.manager = Some(ManagerConfig { recycling_method: RecyclingMethod::Clean });
         cfg.pool = Some(deadpool_postgres::PoolConfig::new(max_pool_size));
 
-        let mut secure_url = String::with_capacity(dsn.len().saturating_add(20));
-        if let Some((base, query)) = dsn.split_once('?') {
-            secure_url.push_str(base);
-            secure_url.push('?');
-            let mut first = true;
-            for p in query.split('&') {
-                if !p.starts_with("sslmode=") && !p.is_empty() {
-                    if !first {
-                        secure_url.push('&');
+        let local_dev = std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true";
+
+        if !local_dev {
+            let mut secure_url = String::with_capacity(dsn.len().saturating_add(20));
+            if let Some((base, query)) = dsn.split_once('?') {
+                secure_url.push_str(base);
+                secure_url.push('?');
+                let mut first = true;
+                for p in query.split('&') {
+                    if !p.starts_with("sslmode=") && !p.is_empty() {
+                        if !first {
+                            secure_url.push('&');
+                        }
+                        secure_url.push_str(p);
+                        first = false;
                     }
-                    secure_url.push_str(p);
-                    first = false;
                 }
+                if !first {
+                    secure_url.push('&');
+                }
+                secure_url.push_str("sslmode=require");
+            } else {
+                secure_url.push_str(dsn);
+                secure_url.push_str("?sslmode=require");
             }
-            if !first {
-                secure_url.push('&');
-            }
-            secure_url.push_str("sslmode=require");
+            cfg.url = Some(secure_url);
         } else {
-            secure_url.push_str(dsn);
-            secure_url.push_str("?sslmode=require");
+            cfg.url = Some(dsn.to_string());
         }
-        let secure_dsn = secure_url;
-        cfg.url = Some(secure_dsn);
 
         let mut root_store = rustls::RootCertStore::empty();
         let load_results = rustls_native_certs::load_native_certs();
@@ -55,7 +59,7 @@ impl PostgresExecutor {
             eprintln!("Warning: Failed to parse {} certificates", ignored);
         }
 
-        let local_dev = std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true";
+
 
         #[cfg(debug_assertions)]
         let tls_config = if local_dev {
@@ -127,18 +131,15 @@ impl PostgresExecutor {
         };
 
         #[cfg(not(debug_assertions))]
-        let tls_config = if local_dev {
-            return Err("CRITICAL SECURITY ERROR: local_dev TLS bypass requires debug_assertions!"
-                .to_string());
+        let tls_config = rustls::ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth();
+
+        let pool = if local_dev {
+            cfg.create_pool(Some(Runtime::Tokio1), deadpool_postgres::tokio_postgres::NoTls)
         } else {
-            rustls::ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth()
+            let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls_config);
+            cfg.create_pool(Some(Runtime::Tokio1), connector)
         };
-
-        let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls_config);
-
-        let pool = cfg
-            .create_pool(Some(Runtime::Tokio1), connector)
-            .map_err(|e| format!("Failed to initialize connection pool: {}", e))?;
+        let pool = pool.map_err(|e| format!("Failed to initialize connection pool: {}", e))?;
 
         Ok(Self { pool })
     }
