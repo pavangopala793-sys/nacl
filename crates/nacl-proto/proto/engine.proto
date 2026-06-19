@@ -23,6 +23,7 @@ message CompileSchemaRequest {
   string schema_content = 1;      // Raw text of the schema.infra file
   string environment = 2;         // Target environment (production, staging, etc.)
   string tenant_id = 3;           // Workspace tenant ID context
+  WorkspaceSettings settings = 4; // User-configured compiler/workspace settings
 }
 
 message CompileSchemaResponse {
@@ -68,4 +69,16 @@ message VerifySafetyResponse {
   double risk_score = 2;          // Numerical score between 0.0 and 10.0
   bool heavy_rewrites_detected = 3;
   repeated string exclusive_locks = 4; // List of table names that will be locked during execution
+}
+
+// --- WorkspaceSettings Configuration schema ---
+
+message WorkspaceSettings {
+  bool padding_enabled = 1;
+  bool chunking_enabled = 2;
+  int32 default_chunk_size = 3;
+  int32 lock_timeout_ms = 4;
+  int32 max_retries = 5;
+  bool sre_approval_required = 6;
+  bool sandbox_dry_run = 7;
 }

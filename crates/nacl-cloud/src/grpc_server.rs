@@ -211,12 +211,14 @@ impl EngineService for NaclEngineServer {
         let execution_id = uuid::Uuid::new_v4().to_string();
         let lineage_epoch_hash = "genesis".to_string();
 
+        let padding_enabled = req.settings.as_ref().map(|s| s.padding_enabled).unwrap_or(true);
+
         let execution_id_clone = execution_id.clone();
         let compile_task = tokio::task::spawn_blocking(move || {
             let runtime = tokio::runtime::Handle::current();
             runtime.block_on(async {
                 let engine = nacl_engine::NaclEngine::<nacl_engine::StatelessStorage>::default();
-                engine.plan(&schema_content, &execution_id_clone, &environment, &lineage_epoch_hash).await
+                engine.plan(&schema_content, &execution_id_clone, &environment, &lineage_epoch_hash, padding_enabled).await
             })
         }).await;
 
