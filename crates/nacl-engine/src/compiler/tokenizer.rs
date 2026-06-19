@@ -8,6 +8,10 @@ pub enum TokenKind {
     Column,
     Index,
     Type,
+    Update,
+    Set,
+    Where,
+    Limit,
 
     // Symbols
     Assign,       // =
@@ -44,6 +48,46 @@ pub enum TokenKind {
     // Fix #7: Callers should never silently propagate this; treat as a hard
     // parse error or emit a diagnostic immediately after receiving this token.
     UnknownAnnotation,
+}
+
+impl TokenKind {
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Table => "table",
+            Self::Column => "column",
+            Self::Index => "index",
+            Self::Type => "type",
+            Self::Update => "update",
+            Self::Set => "set",
+            Self::Where => "where",
+            Self::Limit => "limit",
+            Self::Assign => "=",
+            Self::Colon => ":",
+            Self::Comma => ",",
+            Self::LeftBrace => "{",
+            Self::RightBrace => "}",
+            Self::LeftParen => "(",
+            Self::RightParen => ")",
+            Self::Semicolon => ";",
+            Self::LeftBracket => "[",
+            Self::RightBracket => "]",
+            Self::LessThan => "<",
+            Self::GreaterThan => ">",
+            Self::Minus => "-",
+            Self::Dot => ".",
+            Self::Plus => "+",
+            Self::Star => "*",
+            Self::Slash => "/",
+            Self::Percent => "%",
+            Self::AllowDataLoss => "@allow_data_loss",
+            Self::BreakGlassEmergencyBypass => "@break_glass_emergency_bypass",
+            Self::Identifier => "identifier",
+            Self::StringLiteral => "string literal",
+            Self::NumericLiteral => "numeric literal",
+            Self::UnknownAnnotation => "unknown annotation",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +325,14 @@ impl<'a> Tokenizer<'a> {
                 TokenKind::Index
             } else if lexeme.eq_ignore_ascii_case("type") {
                 TokenKind::Type
+            } else if lexeme.eq_ignore_ascii_case("update") {
+                TokenKind::Update
+            } else if lexeme.eq_ignore_ascii_case("set") {
+                TokenKind::Set
+            } else if lexeme.eq_ignore_ascii_case("where") {
+                TokenKind::Where
+            } else if lexeme.eq_ignore_ascii_case("limit") {
+                TokenKind::Limit
             } else if lexeme.eq_ignore_ascii_case("@allow_data_loss") {
                 TokenKind::AllowDataLoss
             } else if lexeme.eq_ignore_ascii_case("@break_glass_emergency_bypass") {
@@ -290,6 +342,7 @@ impl<'a> Tokenizer<'a> {
             } else {
                 TokenKind::Identifier
             };
+
 
             return Ok(Some(Token {
                 kind,

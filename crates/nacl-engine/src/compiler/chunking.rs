@@ -8,24 +8,34 @@ impl AstPass for ChunkedUpdatePass {
         "ChunkedUpdatePass"
     }
 
-    fn run(&self, arena: &mut AstArena, node_id: NodeId, _context: &mut PassContext) {
-        // Find UPDATE statements without limits.
-        let mut needs_chunking = false;
-
-        if let Some(AstNode::Update { limit, .. }) = arena.get(node_id) {
-            if limit.is_none() {
-                needs_chunking = true;
-            }
-        }
-
-        if needs_chunking {
-            // NACL-50 logic: Inject limit of 5000 and log the transformation.
-            if let Some(AstNode::Update { limit: _, .. }) = arena.get_mut(node_id) {
-                // In a real compiler, we would generate a Literal node with "5000" and assign its NodeId here.
-                // We're leaving limit as a mock marker since AST doesn't strictly execute it right now.
-                // context.reclaimed_bytes += ... (telemetry metrics here)
-                // For now, we mock the limit injection to signify chunked logic.
-                // In plan.rs, we translate this into a `ChunkedUpdate` SchemaMutation.
+    fn run(&self, arena: &mut AstArena, node_id: NodeId, context: &mut PassContext) {
+        let mut stack = vec![node_id];
+        while let Some(current_id) = stack.pop() {
+            let node = arena.get(current_id);
+            match node {
+                Some(AstNode::Update { fields, .. }) => {
+                    if fields.limit.is_none() {
+                        if let Some(AstNode::Identifier { name, .. }) = arena.get(fields.table) {
+                            context.chunked_updates.insert((*name).to_string());
+                        }
+                    }
+                }
+                Some(AstNode::Table { body, .. }) => {
+                    if let Some(body_id) = body {
+                        stack.push(*body_id);
+                    }
+                }
+                Some(AstNode::Column { next, .. }) => {
+                    if let Some(next_id) = next {
+                        stack.push(*next_id);
+                    }
+                }
+                Some(AstNode::Assignment { next, .. }) => {
+                    if let Some(next_id) = next {
+                        stack.push(*next_id);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -40,4 +50,24 @@ mod tests {
         let pass = ChunkedUpdatePass;
         assert_eq!(pass.name(), "ChunkedUpdatePass");
     }
+
+    #[test]
+    fn test_chunking_pass_detection() {
+        use crate::compiler::tokenizer::Tokenizer;
+        use crate::compiler::parser::Parser;
+
+        let input = "UPDATE users SET status = 'active';";
+        let tokenizer = Tokenizer::new(input);
+        let mut parser = Parser::new(tokenizer, 10);
+        let root = parser.parse_schema().unwrap().unwrap();
+        let parse_res = parser.finish(vec![]);
+
+        let pass = ChunkedUpdatePass;
+        let mut context = PassContext::default();
+        let mut arena = parse_res.arena;
+        pass.run(&mut arena, root, &mut context);
+
+        assert!(context.chunked_updates.contains("users"));
+    }
 }
+

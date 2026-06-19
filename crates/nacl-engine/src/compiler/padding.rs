@@ -1,6 +1,4 @@
-#![allow(clippy::all, clippy::pedantic, clippy::nursery, clippy::restriction, warnings)]
-
-use crate::compiler::parser::{AstArena, AstNode, NodeId};
+use crate::compiler::parser::{AstArena, AstNode, NodeId, Span};
 use crate::compiler::pass::{AstPass, PassContext};
 
 pub struct PaddingOptimizer;
@@ -37,19 +35,52 @@ impl PaddingOptimizer {
     }
 }
 
+/// Helper function to calculate table size including necessary alignment padding.
+fn calculate_table_size(columns: &[(NodeId, NodeId, NodeId, Span)], arena: &AstArena) -> u64 {
+    let mut current_size: u64 = 0;
+    for &(_, _, dt_id, _) in columns {
+        let dt_name = arena
+            .get(dt_id)
+            .and_then(|n| {
+                if let AstNode::Identifier { name, .. } = n {
+                    Some(*name)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or("");
+        let col_size = u64::from(PaddingOptimizer::get_size(dt_name));
+        let a = PaddingOptimizer::get_alignment(dt_name);
+        let align = u64::from(if a == 0 { 8 } else { a });
+
+        let padding = match current_size.checked_rem(align) {
+            Some(0) | None => 0,
+            Some(rem) => align.checked_sub(rem).unwrap_or(0),
+        };
+        current_size = current_size.checked_add(padding).unwrap_or(current_size);
+        current_size = current_size.checked_add(col_size).unwrap_or(current_size);
+    }
+    // Add end padding to align struct size to 8-byte boundary
+    let end_padding = match current_size.checked_rem(8) {
+        Some(0) | None => 0,
+        Some(rem) => 8_u64.checked_sub(rem).unwrap_or(0),
+    };
+    current_size.checked_add(end_padding).unwrap_or(current_size)
+}
+
 impl AstPass for PaddingOptimizer {
     fn name(&self) -> &'static str {
         "PaddingOptimizer"
     }
 
-    /// Sorts the ColumnDef nodes within a CreateTable mutation by alignment.
+    /// Sorts the ColumnDef nodes within a CreateTable mutation by alignment descending.
     fn run(&self, arena: &mut AstArena, node_id: NodeId, context: &mut PassContext) {
-        let mut columns = Vec::new();
         let first_col_id = match arena.get(node_id) {
             Some(AstNode::Table { body: Some(col_id), .. }) => *col_id,
             _ => return,
         };
 
+        let mut columns = Vec::new();
         let mut current_col = first_col_id;
         while let Some(AstNode::Column { name, data_type, next, span }) =
             arena.get(current_col).cloned()
@@ -66,112 +97,67 @@ impl AstPass for PaddingOptimizer {
             return;
         }
 
-        let original_cols = columns.clone();
-
-        // Calculate original size with padding
-        let mut original_size = 0;
-        for (_, _, dt_id, _) in &columns {
-            if let Some(AstNode::Identifier { name: dt_name, .. }) = arena.get(*dt_id) {
-                let align = Self::get_alignment(dt_name);
-                let size = Self::get_size(dt_name);
-                if align > 0 {
-                    let padding = (align - (original_size % align)) % align;
-                    original_size += padding + size;
-                } else {
-                    let padding = (8 - (original_size % 8)) % 8; // Assume 8 byte align for pointers
-                    original_size += padding + 8;
-                }
-            }
-        }
-        let end_padding = (8 - (original_size % 8)) % 8;
-        original_size += end_padding;
+        let original_size = calculate_table_size(&columns, arena);
 
         // Sort columns by alignment descending
         columns.sort_by(|a, b| {
             let a_dt = arena
                 .get(a.2)
-                .and_then(
-                    |n| if let AstNode::Identifier { name, .. } = n { Some(*name) } else { None },
-                )
+                .and_then(|n| {
+                    if let AstNode::Identifier { name, .. } = n {
+                        Some(*name)
+                    } else {
+                        None
+                    }
+                })
                 .unwrap_or("");
             let b_dt = arena
                 .get(b.2)
-                .and_then(
-                    |n| if let AstNode::Identifier { name, .. } = n { Some(*name) } else { None },
-                )
+                .and_then(|n| {
+                    if let AstNode::Identifier { name, .. } = n {
+                        Some(*name)
+                    } else {
+                        None
+                    }
+                })
                 .unwrap_or("");
-            let a_align = Self::get_alignment(a_dt);
-            let b_align = Self::get_alignment(b_dt);
+            let a_align = PaddingOptimizer::get_alignment(a_dt);
+            let b_align = PaddingOptimizer::get_alignment(b_dt);
             b_align.cmp(&a_align)
         });
 
-        // Calculate optimized size
-        let mut optimized_size = 0;
-        for (_, _, dt_id, _) in &columns {
-            if let Some(AstNode::Identifier { name: dt_name, .. }) = arena.get(*dt_id) {
-                let align = Self::get_alignment(dt_name);
-                let size = Self::get_size(dt_name);
-                if align > 0 {
-                    let padding = (align - (optimized_size % align)) % align;
-                    optimized_size += padding + size;
-                } else {
-                    let padding = (8 - (optimized_size % 8)) % 8;
-                    optimized_size += padding + 8;
-                }
-            }
-        }
+        let optimized_size = calculate_table_size(&columns, arena);
+
         // Re-link columns
         for i in 0..columns.len() {
-            let next_id = if i + 1 < columns.len() { Some(columns[i + 1].0) } else { None };
-            let (col_id, name, data_type, span) = columns[i];
-            if let Some(node) = arena.get_mut(col_id) {
-                *node = AstNode::Column { name, data_type, next: next_id, span };
+            let next_id = if i + 1 < columns.len() {
+                columns.get(i + 1).map(|c| c.0)
+            } else {
+                None
+            };
+            if let Some(&(col_id, name, data_type, span)) = columns.get(i) {
+                if let Some(node) = arena.get_mut(col_id) {
+                    *node = AstNode::Column { name, data_type, next: next_id, span };
+                }
             }
         }
 
         // Update table's body to point to the new first column
-        if let Some(AstNode::Table { ref mut body, .. }) = arena.get_mut(node_id) {
-            *body = Some(columns[0].0);
-        }
-
-        let mut original_size = 0;
-        let mut optimized_size = 0;
-        for c in &original_cols {
-            let dt_name = arena
-                .get(c.2)
-                .and_then(
-                    |n| if let AstNode::Identifier { name, .. } = n { Some(*name) } else { None },
-                )
-                .unwrap_or("");
-            let s = Self::get_size(dt_name);
-            let a = Self::get_alignment(dt_name);
-            let align = if a == 0 { 8 } else { a };
-            let p1 = (align - (original_size % align)) % align;
-            original_size += p1 + s;
-        }
-
-        for c in &columns {
-            let dt_name = arena
-                .get(c.2)
-                .and_then(
-                    |n| if let AstNode::Identifier { name, .. } = n { Some(*name) } else { None },
-                )
-                .unwrap_or("");
-            let s = Self::get_size(dt_name);
-            let a = Self::get_alignment(dt_name);
-            let align = if a == 0 { 8 } else { a };
-            let p2 = (align - (optimized_size % align)) % align;
-            optimized_size += p2 + s;
+        if let Some(&first_col) = columns.first() {
+            if let Some(AstNode::Table { ref mut body, .. }) = arena.get_mut(node_id) {
+                *body = Some(first_col.0);
+            }
         }
 
         if original_size > optimized_size {
-            context.reclaimed_bytes += (original_size - optimized_size) as u64;
+            if let Some(saved) = original_size.checked_sub(optimized_size) {
+                context.reclaimed_bytes = context.reclaimed_bytes.checked_add(saved).unwrap_or(context.reclaimed_bytes);
+            }
         }
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::compiler::parser::{AstArena, AstNode};
@@ -226,11 +212,6 @@ mod tests {
         let optimizer = PaddingOptimizer;
         let mut context = PassContext::new();
         optimizer.run(&mut arena, table, &mut context);
-        let _reclaimed = context.reclaimed_bytes;
-
-        // After opt: bigint (8) + boolean (1) + end padding (7) = 16 bytes.
-        // Wait, original: bool(1) + pad(7) + bigint(8) = 16 bytes.
-        // So saved = 0. But it sorted them!
 
         // Let's create a better test case
         let mut arena2 = AstArena::new(10);
@@ -269,6 +250,6 @@ mod tests {
         let mut context2 = PassContext::new();
         optimizer.run(&mut arena2, table2, &mut context2);
         let saved = context2.reclaimed_bytes;
-        assert_eq!(saved, 6);
+        assert_eq!(saved, 8);
     }
 }

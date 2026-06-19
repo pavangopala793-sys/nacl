@@ -113,7 +113,7 @@ pub mod wire;
 pub mod compiler {
     pub mod chunking;
     pub mod dialect;
-    pub mod finops;
+    pub mod padding;
     pub mod graph;
     pub mod mutation;
     pub mod parser;
@@ -370,7 +370,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
 
         // --- COMPILER PASS ARCHITECTURE ---
         let passes: Vec<Box<dyn crate::compiler::pass::AstPass>> = vec![
-            Box::new(crate::compiler::finops::PaddingOptimizer),
+            Box::new(crate::compiler::padding::PaddingOptimizer),
             Box::new(crate::compiler::chunking::ChunkedUpdatePass),
             // Future passes like SecurityScanner, LinterPass, etc. can be pushed here.
         ];
@@ -387,6 +387,10 @@ impl<S: StorageAbstraction> NaclEngine<S> {
                 parse_result.arena.get(table_id)
             {
                 current_table_opt = *next;
+            } else if let Some(crate::compiler::parser::AstNode::Update { fields, .. }) =
+                parse_result.arena.get(table_id)
+            {
+                current_table_opt = fields.next;
             } else {
                 break;
             }
@@ -398,68 +402,84 @@ impl<S: StorageAbstraction> NaclEngine<S> {
 
         let mut plan = ExecutionPlan::new();
 
-        if let Some(mut current_table) = root {
-            while let Some(table_node) = parse_result.arena.get(current_table) {
-                if let crate::compiler::parser::AstNode::Table {
-                    name: table_name_id,
-                    body,
-                    next,
-                    ..
-                } = table_node
-                {
-                    let next_table = *next;
-                    if let Some(crate::compiler::parser::AstNode::Identifier {
-                        name: t_name, ..
-                    }) = parse_result.arena.get(*table_name_id)
-                    {
-                        plan.push(crate::compiler::mutation::SchemaMutation::CreateTable {
-                            name: (*t_name).to_string(),
-                        });
-                        if let Some(mut current_col) = *body {
-                            while let Some(col_node) = parse_result.arena.get(current_col) {
-                                if let crate::compiler::parser::AstNode::Column {
-                                    name: col_name_id,
-                                    next: col_next,
-                                    ..
-                                } = col_node
-                                {
-                                    let next_col = *col_next;
-                                    if let Some(crate::compiler::parser::AstNode::Identifier {
-                                        name: c_name,
+        if let Some(mut current_node) = root {
+            while let Some(node) = parse_result.arena.get(current_node) {
+                match node {
+                    crate::compiler::parser::AstNode::Table {
+                        name: table_name_id,
+                        body,
+                        next,
+                        ..
+                    } => {
+                        let next_node = *next;
+                        if let Some(crate::compiler::parser::AstNode::Identifier {
+                            name: t_name, ..
+                        }) = parse_result.arena.get(*table_name_id)
+                        {
+                            plan.push(crate::compiler::mutation::SchemaMutation::CreateTable {
+                                name: (*t_name).to_string(),
+                            });
+                            if let Some(mut current_col) = *body {
+                                while let Some(col_node) = parse_result.arena.get(current_col) {
+                                    if let crate::compiler::parser::AstNode::Column {
+                                        name: col_name_id,
+                                        next: col_next,
                                         ..
-                                    }) = parse_result.arena.get(*col_name_id)
+                                    } = col_node
                                     {
-                                        plan.push(
-                                            crate::compiler::mutation::SchemaMutation::AddColumn {
-                                                table_name: (*t_name).to_string(),
-                                                column_name: (*c_name).to_string(),
-                                                data_type:
-                                                    crate::compiler::dialect::ColumnType::String(
-                                                        Some(255),
-                                                    ), // Mock type for now
-                                            },
-                                        );
-                                    }
-                                    if let Some(n) = next_col {
-                                        current_col = n;
+                                        let next_col = *col_next;
+                                        if let Some(crate::compiler::parser::AstNode::Identifier {
+                                            name: c_name,
+                                            ..
+                                        }) = parse_result.arena.get(*col_name_id)
+                                        {
+                                            plan.push(
+                                                crate::compiler::mutation::SchemaMutation::AddColumn {
+                                                    table_name: (*t_name).to_string(),
+                                                    column_name: (*c_name).to_string(),
+                                                    data_type:
+                                                        crate::compiler::dialect::ColumnType::String(
+                                                            Some(255),
+                                                        ), // Mock type for now
+                                                },
+                                            );
+                                        }
+                                        if let Some(n) = next_col {
+                                            current_col = n;
+                                        } else {
+                                            break;
+                                        }
                                     } else {
                                         break;
                                     }
-                                } else {
-                                    break;
                                 }
                             }
                         }
+                        if let Some(n) = next_node {
+                            current_node = n;
+                        } else {
+                            break;
+                        }
                     }
-                    if let Some(n) = next_table {
-                        current_table = n;
-                    } else {
-                        break;
+                    crate::compiler::parser::AstNode::Update { fields, .. } => {
+                        let next_node = fields.next;
+                        if let Some(n) = next_node {
+                            current_node = n;
+                        } else {
+                            break;
+                        }
                     }
-                } else {
-                    break;
+                    _ => break,
                 }
             }
+        }
+
+        // Push chunked updates from PassContext into the execution plan
+        for table_name in pass_context.chunked_updates {
+            plan.push(crate::compiler::mutation::SchemaMutation::ChunkedUpdate {
+                table_name,
+                chunk_size: 5000,
+            });
         }
 
         telemetry.record_sort_complete();

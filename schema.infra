@@ -2,11 +2,9 @@
 # Grammar Version: 1.0.0
 # Target State Infrastructure Definitions
 
-table developers {
-column id int                                                                                                                                                                                                                      
-column name text                                                                                                                                                                                                                   
-column email text                                                                                                                                                                                                                    
+table payments {
+column id int
+column order_id int
+column amount numeric
     }
-
-
 

@@ -4,8 +4,7 @@ members = [
     "crates/nacl-cli",
     "crates/nacl-engine",
     "crates/nacl-sal",
-    "crates/nacl-proto", "crates/nacl-cloud", "crates/nacl-telemetry-worker",
-    "crates/nacl-traffic-simulator",
+    "crates/nacl-proto", "crates/nacl-cloud",
 ]
 
 [workspace.package]
