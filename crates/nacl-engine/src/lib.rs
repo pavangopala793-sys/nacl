@@ -50,11 +50,11 @@ impl NaclExecutor {
         &self,
         tenant_id: &str,
         compiled_sql: &str,
+        lock_timeout_ms: u32,
         proof: nacl_sal::auth::SreAdminToken,
     ) -> Result<(), String> {
-        // Enforce the 2000ms (2-second) standard constraint mandated by the PRD
         self.executor
-            .execute_mutation(tenant_id, compiled_sql, 2000, proof)
+            .execute_mutation(tenant_id, compiled_sql, lock_timeout_ms, proof)
             .await
             .map_err(|e| format!("Nacl Governance Gateway triggered rollback: {e:?}"))?;
 
@@ -352,6 +352,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
         padding_enabled: bool,
         chunking_enabled: bool,
         default_chunk_size: usize,
+        lock_timeout_ms: u32,
     ) -> Result<ExecutionPlan, crate::error::LedgerError> {
         let mut telemetry = crate::telemetry::TelemetryTracker::start();
         let estimated_tokens = source_code.len().max(10) / 5;
@@ -406,6 +407,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
         telemetry.record_frontend_complete();
 
         let mut plan = ExecutionPlan::new();
+        plan.lock_timeout_ms = lock_timeout_ms;
 
         if let Some(mut current_node) = root {
             while let Some(node) = parse_result.arena.get(current_node) {
@@ -816,7 +818,7 @@ mod tests {
         let executor = std::sync::Arc::new(MockDdlExecutor);
         let engine = NaclExecutor::new(executor);
         let result =
-            engine.apply_plan("tenant_test", "CREATE TABLE valid;", test_sre_token()).await;
+            engine.apply_plan("tenant_test", "CREATE TABLE valid;", 2000, test_sre_token()).await;
         assert!(result.is_ok());
     }
 
@@ -825,7 +827,7 @@ mod tests {
         let mock_exec = std::sync::Arc::new(MockDdlExecutor);
         let engine = NaclExecutor::new(mock_exec);
 
-        let result = engine.apply_plan("tenant_test", "FAIL", test_sre_token()).await;
+        let result = engine.apply_plan("tenant_test", "FAIL", 2000, test_sre_token()).await;
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Nacl Governance Gateway triggered rollback"));
     }
@@ -834,7 +836,7 @@ mod tests {
     async fn test_plan_error_on_lexer_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("/* unclosed block", "test", "test", "test", true, true, 5000).await;
+        let res = engine.plan("/* unclosed block", "test", "test", "test", true, true, 5000, 2000).await;
         assert!(res.is_err());
     }
 
@@ -842,14 +844,14 @@ mod tests {
     async fn test_plan_error_on_parse_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("table {", "test", "test", "test", true, true, 5000).await;
+        let res = engine.plan("table {", "test", "test", "test", true, true, 5000, 2000).await;
         assert!(res.is_err());
     }
     #[tokio::test]
     async fn test_nacl_engine_plan_multiple() {
         let engine = NaclEngine::default();
         let source = "table users { column id int column name varchar } table posts { column title varchar }";
-        let plan = engine.plan(source, "test", "test", "test", true, true, 5000).await.unwrap();
+        let plan = engine.plan(source, "test", "test", "test", true, true, 5000, 2000).await.unwrap();
         let sql = plan.render_diff();
         assert!(sql.contains("users"));
         assert!(sql.contains("posts"));

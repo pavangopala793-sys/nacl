@@ -255,8 +255,9 @@ async fn run_plan() -> Result<(), String> {
     let padding_enabled = std::env::var("NACL_PADDING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
     let chunking_enabled = std::env::var("NACL_CHUNKING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
     let default_chunk_size = std::env::var("NACL_CHUNK_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(5000);
+    let lock_timeout_ms = std::env::var("NACL_LOCK_TIMEOUT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
     let plan =
-        engine.plan(&schema_content, &exec_id, "local", "N/A", padding_enabled, chunking_enabled, default_chunk_size).await.map_err(|e| e.to_string())?;
+        engine.plan(&schema_content, &exec_id, "local", "N/A", padding_enabled, chunking_enabled, default_chunk_size, lock_timeout_ms).await.map_err(|e| e.to_string())?;
 
     print_telemetry(&plan);
 
@@ -330,8 +331,9 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     let padding_enabled = std::env::var("NACL_PADDING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
     let chunking_enabled = std::env::var("NACL_CHUNKING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
     let default_chunk_size = std::env::var("NACL_CHUNK_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(5000);
+    let lock_timeout_ms = std::env::var("NACL_LOCK_TIMEOUT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
     let plan =
-        engine.plan(&schema_content, &exec_id, "local", "N/A", padding_enabled, chunking_enabled, default_chunk_size).await.map_err(|e| e.to_string())?;
+        engine.plan(&schema_content, &exec_id, "local", "N/A", padding_enabled, chunking_enabled, default_chunk_size, lock_timeout_ms).await.map_err(|e| e.to_string())?;
     let sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect);
 
     print_telemetry(&plan);
@@ -344,7 +346,7 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
     // 4. Execute the DAG safely over the network boundary
     let tenant_id = std::env::var("NACL_ACTIVE_WORKSPACE").unwrap_or_else(|_| "local_cli".to_string());
     let token = nacl_sal::auth::SreAdminToken::forge_for_local_sandbox_only();
-    match nacl.apply_plan(&tenant_id, &sql, token).await {
+    match nacl.apply_plan(&tenant_id, &sql, lock_timeout_ms, token).await {
         Ok(()) => {
             println!(
                 "{}",
@@ -827,8 +829,9 @@ async fn run_approve(
     let padding_enabled = std::env::var("NACL_PADDING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
     let chunking_enabled = std::env::var("NACL_CHUNKING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
     let default_chunk_size = std::env::var("NACL_CHUNK_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(5000);
+    let lock_timeout_ms = std::env::var("NACL_LOCK_TIMEOUT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
     let plan =
-        engine.plan(&schema_content, &exec_id, "remote", "N/A", padding_enabled, chunking_enabled, default_chunk_size).await.map_err(|e| e.to_string())?;
+        engine.plan(&schema_content, &exec_id, "remote", "N/A", padding_enabled, chunking_enabled, default_chunk_size, lock_timeout_ms).await.map_err(|e| e.to_string())?;
 
     println!("{}", plan.render_diff());
 

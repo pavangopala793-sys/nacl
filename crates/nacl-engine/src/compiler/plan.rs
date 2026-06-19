@@ -12,13 +12,14 @@ use super::mutation::{DdlCompiler, SchemaMutation};
 pub struct ExecutionPlan {
     mutations: Vec<SchemaMutation>,
     pub telemetry_json: Option<String>,
+    pub lock_timeout_ms: u32,
 }
 
 impl ExecutionPlan {
     /// Initializes an empty execution plan.
     #[must_use]
     pub const fn new() -> Self {
-        Self { mutations: Vec::new(), telemetry_json: None }
+        Self { mutations: Vec::new(), telemetry_json: None, lock_timeout_ms: 2000 }
     }
 
     /// Appends a mutation to the end of the execution sequence.
@@ -150,7 +151,7 @@ impl ExecutionPlan {
         // PRD COMPLIANCE: Strict 2-second lock timeout prepended to prevent
         // production reader queue backlogs during migrations.
         let mut script = String::with_capacity(1024);
-        script.push_str(&dialect.begin_transaction());
+        script.push_str(&dialect.begin_transaction_with_timeout(self.lock_timeout_ms));
 
         for mutation in &self.mutations {
             mutation.compile_to(dialect, &mut script);
@@ -255,7 +256,7 @@ mod tests {
         // ensuring the BEGIN block and lock timeout are properly positioned.
         let expected_script = "\
 BEGIN;
-SET lock_timeout = '2s';
+SET lock_timeout = '2000ms';
 
 CREATE TABLE \"users\" ();
 ALTER TABLE \"users\" ADD COLUMN \"email\" VARCHAR(255);

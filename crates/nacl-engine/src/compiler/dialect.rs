@@ -20,6 +20,9 @@ pub trait DialectTranslator {
     fn begin_transaction(&self) -> String;
 
     #[must_use]
+    fn begin_transaction_with_timeout(&self, timeout_ms: u32) -> String;
+
+    #[must_use]
     fn commit_transaction(&self) -> String;
 }
 
@@ -44,7 +47,11 @@ impl DialectTranslator for PostgresDialect {
     }
 
     fn begin_transaction(&self) -> String {
-        String::from("BEGIN;\nSET lock_timeout = '2s';\n\n")
+        self.begin_transaction_with_timeout(2000)
+    }
+
+    fn begin_transaction_with_timeout(&self, timeout_ms: u32) -> String {
+        format!("BEGIN;\nSET lock_timeout = '{timeout_ms}ms';\n\n")
     }
 
     fn commit_transaction(&self) -> String {

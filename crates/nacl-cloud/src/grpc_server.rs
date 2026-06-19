@@ -221,6 +221,13 @@ impl EngineService for NaclEngineServer {
                 s.default_chunk_size as usize
             }
         }).unwrap_or(5000);
+        let lock_timeout_ms = settings.map(|s| {
+            if s.lock_timeout_ms <= 0 {
+                2000
+            } else {
+                s.lock_timeout_ms as u32
+            }
+        }).unwrap_or(2000);
 
         let execution_id_clone = execution_id.clone();
         let compile_task = tokio::task::spawn_blocking(move || {
@@ -235,6 +242,7 @@ impl EngineService for NaclEngineServer {
                     padding_enabled,
                     chunking_enabled,
                     default_chunk_size,
+                    lock_timeout_ms,
                 ).await
             })
         }).await;
