@@ -1,0 +1,9 @@
+# GRAV-001 Declarative Configuration
+# Grammar Version: 1.0.0
+# Target State Infrastructure Definitions
+
+table developers {
+    column id int
+    column name text
+    column email text
+}

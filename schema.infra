@@ -1,3 +1,10 @@
 # GRAV-001 Declarative Configuration
 # Grammar Version: 1.0.0
 # Target State Infrastructure Definitions
+
+table payments {
+column id int
+column order_id int
+column amount numeric
+    }
+

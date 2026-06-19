@@ -104,13 +104,20 @@ pub struct EmergencyBypassMetadata {
 }
 pub mod error;
 pub mod governance;
+pub mod prewarm;
 pub mod scheduler;
+pub mod shadow;
+pub mod sre;
 pub mod telemetry;
+pub mod wire;
 pub mod compiler {
+    pub mod chunking;
     pub mod dialect;
+    pub mod padding;
     pub mod graph;
     pub mod mutation;
     pub mod parser;
+    pub mod pass;
     pub mod plan;
     pub mod tokenizer;
 }
@@ -321,8 +328,9 @@ use crate::compiler::plan::ExecutionPlan;
 use nacl_sal::SalError;
 
 pub struct StatelessStorage;
+#[async_trait::async_trait]
 impl StorageAbstraction for StatelessStorage {
-    fn query(&self, _q: &str) -> Result<String, SalError> {
+    async fn query(&self, _q: &str) -> Result<String, SalError> {
         Ok(String::new())
     }
 }
@@ -335,12 +343,13 @@ impl Default for NaclEngine<StatelessStorage> {
 
 impl<S: StorageAbstraction> NaclEngine<S> {
     #[allow(clippy::too_many_lines, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
-    pub fn plan(
+    pub async fn plan(
         &self,
         source_code: &str,
         execution_id: &str,
         environment: &str,
         lineage_epoch_hash: &str,
+        padding_enabled: bool,
     ) -> Result<ExecutionPlan, crate::error::LedgerError> {
         let mut telemetry = crate::telemetry::TelemetryTracker::start();
         let estimated_tokens = source_code.len().max(10) / 5;
@@ -349,7 +358,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
         let root = parser
             .parse_schema()
             .map_err(|e| crate::error::LedgerError::Governance(format!("Parse error: {e:?}")))?;
-        let parse_result = parser.finish(vec![]);
+        let mut parse_result = parser.finish(vec![]);
 
         if !parse_result.errors.is_empty() {
             return Err(crate::error::LedgerError::Governance(format!(
@@ -358,77 +367,130 @@ impl<S: StorageAbstraction> NaclEngine<S> {
             )));
         }
 
+        let mut total_reclaimed_bytes = 0;
+
+        // --- COMPILER PASS ARCHITECTURE ---
+        let mut passes: Vec<Box<dyn crate::compiler::pass::AstPass>> = vec![];
+        if padding_enabled {
+            passes.push(Box::new(crate::compiler::padding::PaddingOptimizer));
+        }
+        passes.push(Box::new(crate::compiler::chunking::ChunkedUpdatePass));
+
+        let mut current_table_opt = root;
+        let mut pass_context = crate::compiler::pass::PassContext::new();
+
+        while let Some(table_id) = current_table_opt {
+            for pass in &passes {
+                pass.run(&mut parse_result.arena, table_id, &mut pass_context);
+            }
+
+            if let Some(crate::compiler::parser::AstNode::Table { next, .. }) =
+                parse_result.arena.get(table_id)
+            {
+                current_table_opt = *next;
+            } else if let Some(crate::compiler::parser::AstNode::Update { fields, .. }) =
+                parse_result.arena.get(table_id)
+            {
+                current_table_opt = fields.next;
+            } else {
+                break;
+            }
+        }
+
+        let total_reclaimed_bytes_per_row = pass_context.reclaimed_bytes;
+
         telemetry.record_frontend_complete();
 
         let mut plan = ExecutionPlan::new();
 
-        if let Some(mut current_table) = root {
-            while let Some(table_node) = parse_result.arena.get(current_table) {
-                if let crate::compiler::parser::AstNode::Table {
-                    name: table_name_id,
-                    body,
-                    next,
-                    ..
-                } = table_node
-                {
-                    let next_table = *next;
-                    if let Some(crate::compiler::parser::AstNode::Identifier {
-                        name: t_name, ..
-                    }) = parse_result.arena.get(*table_name_id)
-                    {
-                        plan.push(crate::compiler::mutation::SchemaMutation::CreateTable {
-                            name: (*t_name).to_string(),
-                        });
-                        if let Some(mut current_col) = *body {
-                            while let Some(col_node) = parse_result.arena.get(current_col) {
-                                if let crate::compiler::parser::AstNode::Column {
-                                    name: col_name_id,
-                                    next: col_next,
-                                    ..
-                                } = col_node
-                                {
-                                    let next_col = *col_next;
-                                    if let Some(crate::compiler::parser::AstNode::Identifier {
-                                        name: c_name,
+        if let Some(mut current_node) = root {
+            while let Some(node) = parse_result.arena.get(current_node) {
+                match node {
+                    crate::compiler::parser::AstNode::Table {
+                        name: table_name_id,
+                        body,
+                        next,
+                        ..
+                    } => {
+                        let next_node = *next;
+                        if let Some(crate::compiler::parser::AstNode::Identifier {
+                            name: t_name, ..
+                        }) = parse_result.arena.get(*table_name_id)
+                        {
+                            plan.push(crate::compiler::mutation::SchemaMutation::CreateTable {
+                                name: (*t_name).to_string(),
+                            });
+                            if let Some(mut current_col) = *body {
+                                while let Some(col_node) = parse_result.arena.get(current_col) {
+                                    if let crate::compiler::parser::AstNode::Column {
+                                        name: col_name_id,
+                                        next: col_next,
                                         ..
-                                    }) = parse_result.arena.get(*col_name_id)
+                                    } = col_node
                                     {
-                                        plan.push(
-                                            crate::compiler::mutation::SchemaMutation::AddColumn {
-                                                table_name: (*t_name).to_string(),
-                                                column_name: (*c_name).to_string(),
-                                                data_type:
-                                                    crate::compiler::dialect::ColumnType::String(
-                                                        Some(255),
-                                                    ), // Mock type for now
-                                            },
-                                        );
-                                    }
-                                    if let Some(n) = next_col {
-                                        current_col = n;
+                                        let next_col = *col_next;
+                                        if let Some(crate::compiler::parser::AstNode::Identifier {
+                                            name: c_name,
+                                            ..
+                                        }) = parse_result.arena.get(*col_name_id)
+                                        {
+                                            plan.push(
+                                                crate::compiler::mutation::SchemaMutation::AddColumn {
+                                                    table_name: (*t_name).to_string(),
+                                                    column_name: (*c_name).to_string(),
+                                                    data_type:
+                                                        crate::compiler::dialect::ColumnType::String(
+                                                            Some(255),
+                                                        ), // Mock type for now
+                                                },
+                                            );
+                                        }
+                                        if let Some(n) = next_col {
+                                            current_col = n;
+                                        } else {
+                                            break;
+                                        }
                                     } else {
                                         break;
                                     }
-                                } else {
-                                    break;
                                 }
                             }
                         }
+                        if let Some(n) = next_node {
+                            current_node = n;
+                        } else {
+                            break;
+                        }
                     }
-                    if let Some(n) = next_table {
-                        current_table = n;
-                    } else {
-                        break;
+                    crate::compiler::parser::AstNode::Update { fields, .. } => {
+                        let next_node = fields.next;
+                        if let Some(n) = next_node {
+                            current_node = n;
+                        } else {
+                            break;
+                        }
                     }
-                } else {
-                    break;
+                    _ => break,
                 }
             }
         }
 
+        // Push chunked updates from PassContext into the execution plan
+        for table_name in pass_context.chunked_updates {
+            plan.push(crate::compiler::mutation::SchemaMutation::ChunkedUpdate {
+                table_name,
+                chunk_size: 5000,
+            });
+        }
+
         telemetry.record_sort_complete();
 
-        let blast_score = plan.calculate_blast_radius();
+        let blast_score =
+            plan.calculate_blast_radius(&self.storage).await.map_or(1000.0, |(score, stats)| {
+                // If we know the row count, we can calculate the true byte savings
+                total_reclaimed_bytes += total_reclaimed_bytes_per_row * stats.row_count;
+                score
+            });
         let risk_level = if blast_score <= 20.0 {
             crate::telemetry::BlastRadiusLevel::Trivial
         } else if blast_score <= 100.0 {
@@ -449,6 +511,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
             plan.created_or_dropped_tables_count(),
             plan.heavy_rewrites_detected(),
             plan.infrastructure_exclusive_locks().into_iter().map(String::from).collect(),
+            total_reclaimed_bytes,
         ) {
             plan.telemetry_json = Some(telemetry_json);
         }
@@ -632,16 +695,17 @@ mod tests {
     }
 
     struct MockStorage;
+    #[async_trait::async_trait]
     impl StorageAbstraction for MockStorage {
-        fn query(&self, _query_string: &str) -> Result<String, nacl_sal::SalError> {
+        async fn query(&self, _query_string: &str) -> Result<String, nacl_sal::SalError> {
             Ok("mocked".to_string())
         }
     }
 
-    #[test]
-    fn test_mock_storage() {
+    #[tokio::test]
+    async fn test_mock_storage() {
         let storage = MockStorage;
-        assert_eq!(storage.query("").unwrap(), "mocked");
+        assert_eq!(storage.query("").await.unwrap(), "mocked");
     }
 
     #[test]
@@ -762,26 +826,26 @@ mod tests {
         assert!(result.unwrap_err().contains("Nacl Governance Gateway triggered rollback"));
     }
 
-    #[test]
-    fn test_plan_error_on_lexer_error() {
+    #[tokio::test]
+    async fn test_plan_error_on_lexer_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("/* unclosed block", "test", "test", "test");
+        let res = engine.plan("/* unclosed block", "test", "test", "test", true).await;
         assert!(res.is_err());
     }
 
-    #[test]
-    fn test_plan_error_on_parse_error() {
+    #[tokio::test]
+    async fn test_plan_error_on_parse_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("table {", "test", "test", "test");
+        let res = engine.plan("table {", "test", "test", "test", true).await;
         assert!(res.is_err());
     }
-    #[test]
-    fn test_nacl_engine_plan_multiple() {
+    #[tokio::test]
+    async fn test_nacl_engine_plan_multiple() {
         let engine = NaclEngine::default();
         let source = "table users { column id int column name varchar } table posts { column title varchar }";
-        let plan = engine.plan(source, "test", "test", "test").unwrap();
+        let plan = engine.plan(source, "test", "test", "test", true).await.unwrap();
         let sql = plan.render_diff();
         assert!(sql.contains("users"));
         assert!(sql.contains("posts"));

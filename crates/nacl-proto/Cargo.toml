@@ -10,4 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# Leaves of the DAG, no local dependencies.
+prost = "0.12"
+tonic = "0.10"
+
+[build-dependencies]
+tonic-build = "0.10"

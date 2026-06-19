@@ -1,0 +1,84 @@
+syntax = "proto3";
+
+package nacl.engine.v1;
+
+// Go package import configuration
+option go_package = "github.com/nacl-org/nacl-cloud-go/pkg/pb/engine/v1;enginev1";
+
+// The core database compiler and verification service
+service EngineService {
+  // Parses schema.infra declarative target state and calculates layout optimizations
+  rpc CompileSchema (CompileSchemaRequest) returns (CompileSchemaResponse);
+
+  // Performs static analysis and syntax linting on schema.infra definitions
+  rpc LintSchema (LintSchemaRequest) returns (LintSchemaResponse);
+
+  // Performs SRE risk and lock analysis on a proposed DDL migration script
+  rpc VerifySafety (VerifySafetyRequest) returns (VerifySafetyResponse);
+}
+
+// --- CompileSchema Payloads ---
+
+message CompileSchemaRequest {
+  string schema_content = 1;      // Raw text of the schema.infra file
+  string environment = 2;         // Target environment (production, staging, etc.)
+  string tenant_id = 3;           // Workspace tenant ID context
+  WorkspaceSettings settings = 4; // User-configured compiler/workspace settings
+}
+
+message CompileSchemaResponse {
+  string execution_id = 1;        // Generated unique tracking ID
+  string compiled_ddl = 2;        // Sorted, optimized DDL statement
+  uint64 reclaimed_bytes = 3;     // Storage bytes saved (padding reduction)
+  CompilerSpans spans = 4;        // Performance latency compilation metrics
+}
+
+message CompilerSpans {
+  uint64 frontend_parse_us = 1;
+  uint64 topological_sort_us = 2;
+  uint64 ddl_generation_us = 3;
+  uint64 total_compilation_us = 4;
+}
+
+// --- LintSchema Payloads ---
+
+message LintSchemaRequest {
+  string schema_content = 1;
+}
+
+message LintSchemaResponse {
+  bool has_errors = 1;
+  repeated ValidationError errors = 2;
+}
+
+message ValidationError {
+  string severity = 1;            // ERROR, WARNING, INFO
+  string message = 2;             // Human-readable issue description
+  uint32 line_number = 3;         // Location context
+  string column_name = 4;         // Entity affected
+}
+
+// --- VerifySafety Payloads ---
+
+message VerifySafetyRequest {
+  string raw_ddl = 1;
+}
+
+message VerifySafetyResponse {
+  string risk_level = 1;          // TRIVIAL, MODERATE, HIGH, CRITICAL
+  double risk_score = 2;          // Numerical score between 0.0 and 10.0
+  bool heavy_rewrites_detected = 3;
+  repeated string exclusive_locks = 4; // List of table names that will be locked during execution
+}
+
+// --- WorkspaceSettings Configuration schema ---
+
+message WorkspaceSettings {
+  bool padding_enabled = 1;
+  bool chunking_enabled = 2;
+  int32 default_chunk_size = 3;
+  int32 lock_timeout_ms = 4;
+  int32 max_retries = 5;
+  bool sre_approval_required = 6;
+  bool sandbox_dry_run = 7;
+}

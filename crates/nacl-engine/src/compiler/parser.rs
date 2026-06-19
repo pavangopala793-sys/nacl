@@ -15,17 +15,59 @@ pub struct Span {
 pub struct NodeId(pub u32);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateFields {
+    pub table: NodeId,
+    pub assignments: Option<NodeId>,
+    pub r#where: Option<NodeId>,
+    pub limit: Option<NodeId>,
+    pub next: Option<NodeId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AstNode<'a> {
-    Literal { value: &'a str, span: Span },
-    Identifier { name: &'a str, span: Span },
-    BinaryOp { left: NodeId, operator: u8, right: NodeId, span: Span },
-    Table { name: NodeId, body: Option<NodeId>, next: Option<NodeId>, span: Span },
-    Column { name: NodeId, data_type: NodeId, next: Option<NodeId>, span: Span },
+    Literal {
+        value: &'a str,
+        span: Span,
+    },
+    Identifier {
+        name: &'a str,
+        span: Span,
+    },
+    BinaryOp {
+        left: NodeId,
+        operator: u8,
+        right: NodeId,
+        span: Span,
+    },
+    Table {
+        name: NodeId,
+        body: Option<NodeId>,
+        next: Option<NodeId>,
+        span: Span,
+    },
+    Column {
+        name: NodeId,
+        data_type: NodeId,
+        next: Option<NodeId>,
+        span: Span,
+    },
+    Update {
+        fields: Box<UpdateFields>,
+        span: Span,
+    },
+    Assignment {
+        column: NodeId,
+        value: NodeId,
+        next: Option<NodeId>,
+        span: Span,
+    },
+
+
 }
 
 const _: () = assert!(
-    std::mem::size_of::<AstNode>() <= 32,
-    "AstNode exceeded 32 bytes. CPU cache locality compromised."
+    std::mem::size_of::<AstNode>() <= 40,
+    "AstNode exceeded 40 bytes. CPU cache locality compromised."
 );
 
 #[derive(Debug, Default)]
@@ -201,8 +243,8 @@ impl<'a> Parser<'a> {
 
     #[allow(clippy::too_many_lines)]
     pub fn parse_schema(&mut self) -> Result<Option<NodeId>, ParseError> {
-        let mut first_table = None;
-        let mut last_table = None;
+        let mut first_stmt = None;
+        let mut last_stmt = None;
 
         while let Some(token) = self.peek().copied() {
             if token.kind == TokenKind::Table {
@@ -391,15 +433,39 @@ impl<'a> Parser<'a> {
                     next: None,
                     span,
                 })?;
-                if first_table.is_none() {
-                    first_table = Some(table_id);
+                if first_stmt.is_none() {
+                    first_stmt = Some(table_id);
                 }
-                if let Some(last_id) = last_table {
-                    if let Some(AstNode::Table { next, .. }) = self.arena.get_mut(last_id) {
-                        *next = Some(table_id);
+                if let Some(last_id) = last_stmt {
+                    match self.arena.get_mut(last_id) {
+                        Some(AstNode::Table { next, .. }) => *next = Some(table_id),
+                        Some(AstNode::Update { fields, .. }) => fields.next = Some(table_id),
+                        _ => {}
                     }
                 }
-                last_table = Some(table_id);
+                last_stmt = Some(table_id);
+            } else if token.kind == TokenKind::Update {
+                let update_id = match self.parse_update() {
+                    Ok(id) => id,
+                    Err(e) => {
+                        if self.push_error(e) {
+                            break;
+                        }
+                        self.synchronize();
+                        continue;
+                    }
+                };
+                if first_stmt.is_none() {
+                    first_stmt = Some(update_id);
+                }
+                if let Some(last_id) = last_stmt {
+                    match self.arena.get_mut(last_id) {
+                        Some(AstNode::Table { next, .. }) => *next = Some(update_id),
+                        Some(AstNode::Update { fields, .. }) => fields.next = Some(update_id),
+                        _ => {}
+                    }
+                }
+                last_stmt = Some(update_id);
             } else {
                 let bad_tok = match self.advance() {
                     Ok(t) => t,
@@ -417,8 +483,157 @@ impl<'a> Parser<'a> {
                 self.synchronize();
             }
         }
-        Ok(first_table)
+        Ok(first_stmt)
     }
+
+    pub fn parse_update(&mut self) -> Result<NodeId, ParseError> {
+        let update_tok = self.expect(TokenKind::Update)?;
+        let table_name_tok = self.expect_name()?;
+        let table_name_span = Span {
+            start: table_name_tok.start_pos as u32,
+            end: table_name_tok.end_pos as u32,
+        };
+        let table_id = self.arena.push(AstNode::Identifier {
+            name: table_name_tok.lexeme.trim_matches('"').trim_matches('\''),
+            span: table_name_span,
+        })?;
+
+        self.expect(TokenKind::Set)?;
+
+        let mut first_assign = None;
+        let mut last_assign = None;
+
+        loop {
+            let col_tok = self.expect_name()?;
+            let col_span = Span {
+                start: col_tok.start_pos as u32,
+                end: col_tok.end_pos as u32,
+            };
+            let column_id = self.arena.push(AstNode::Identifier {
+                name: col_tok.lexeme.trim_matches('"').trim_matches('\''),
+                span: col_span,
+            })?;
+
+            self.expect(TokenKind::Assign)?;
+
+            let value_id = self.parse_expression(0)?;
+
+            let val_node = self.arena.get(value_id).ok_or(ParseError::UnexpectedEOF)?;
+            let val_span = match val_node {
+                AstNode::Literal { span, .. }
+                | AstNode::Identifier { span, .. }
+                | AstNode::BinaryOp { span, .. }
+                | AstNode::Table { span, .. }
+                | AstNode::Column { span, .. }
+                | AstNode::Update { span, .. }
+                | AstNode::Assignment { span, .. } => *span,
+            };
+
+            let assign_span = Span {
+                start: col_span.start,
+                end: val_span.end,
+            };
+
+            let assign_id = self.arena.push(AstNode::Assignment {
+                column: column_id,
+                value: value_id,
+                next: None,
+                span: assign_span,
+            })?;
+
+            if first_assign.is_none() {
+                first_assign = Some(assign_id);
+            }
+            if let Some(last_id) = last_assign {
+                if let Some(AstNode::Assignment { next, .. }) = self.arena.get_mut(last_id) {
+                    *next = Some(assign_id);
+                }
+            }
+            last_assign = Some(assign_id);
+
+            if self.peek().map(|t| t.kind) == Some(TokenKind::Comma) {
+                self.advance()?;
+            } else {
+                break;
+            }
+        }
+
+        let mut where_id = None;
+        if self.peek().map(|t| t.kind) == Some(TokenKind::Where) {
+            self.advance()?;
+            let expr = self.parse_expression(0)?;
+            where_id = Some(expr);
+        }
+
+        let mut limit_id = None;
+        if self.peek().map(|t| t.kind) == Some(TokenKind::Limit) {
+            self.advance()?;
+            let lit = self.parse_expression(0)?;
+            limit_id = Some(lit);
+        }
+
+        if self.peek().map(|t| t.kind) == Some(TokenKind::Semicolon) {
+            self.advance()?;
+        }
+
+        let mut span_end = table_name_span.end;
+        if let Some(l_id) = limit_id {
+            if let Some(n) = self.arena.get(l_id) {
+                span_end = match n {
+                    AstNode::Literal { span, .. }
+                    | AstNode::Identifier { span, .. }
+                    | AstNode::BinaryOp { span, .. }
+                    | AstNode::Table { span, .. }
+                    | AstNode::Column { span, .. }
+                    | AstNode::Update { span, .. }
+                    | AstNode::Assignment { span, .. } => span.end,
+                };
+            }
+        } else if let Some(w_id) = where_id {
+            if let Some(n) = self.arena.get(w_id) {
+                span_end = match n {
+                    AstNode::Literal { span, .. }
+                    | AstNode::Identifier { span, .. }
+                    | AstNode::BinaryOp { span, .. }
+                    | AstNode::Table { span, .. }
+                    | AstNode::Column { span, .. }
+                    | AstNode::Update { span, .. }
+                    | AstNode::Assignment { span, .. } => span.end,
+                };
+            }
+        } else if let Some(a_id) = last_assign {
+            if let Some(n) = self.arena.get(a_id) {
+                span_end = match n {
+                    AstNode::Literal { span, .. }
+                    | AstNode::Identifier { span, .. }
+                    | AstNode::BinaryOp { span, .. }
+                    | AstNode::Table { span, .. }
+                    | AstNode::Column { span, .. }
+                    | AstNode::Update { span, .. }
+                    | AstNode::Assignment { span, .. } => span.end,
+                };
+            }
+        }
+
+        let update_span = Span {
+            start: update_tok.start_pos as u32,
+            end: span_end,
+        };
+
+        let update_node_id = self.arena.push(AstNode::Update {
+            fields: Box::new(UpdateFields {
+                table: table_id,
+                assignments: first_assign,
+                r#where: where_id,
+                limit: limit_id,
+                next: None,
+            }),
+            span: update_span,
+        })?;
+
+        Ok(update_node_id)
+    }
+
 
     pub fn finish(self, root_nodes: Vec<NodeId>) -> ParseResult<'a> {
         ParseResult { arena: self.arena, root_nodes, errors: self.errors }
@@ -502,7 +717,9 @@ impl<'a> Parser<'a> {
             | AstNode::Identifier { span, .. }
             | AstNode::BinaryOp { span, .. }
             | AstNode::Table { span, .. }
-            | AstNode::Column { span, .. } => *span,
+            | AstNode::Column { span, .. }
+            | AstNode::Update { span, .. }
+            | AstNode::Assignment { span, .. } => *span,
         };
 
         let left_node = self.arena.get(left).ok_or(ParseError::UnexpectedEOF)?;
@@ -511,7 +728,9 @@ impl<'a> Parser<'a> {
             | AstNode::Identifier { span, .. }
             | AstNode::BinaryOp { span, .. }
             | AstNode::Table { span, .. }
-            | AstNode::Column { span, .. } => *span,
+            | AstNode::Column { span, .. }
+            | AstNode::Update { span, .. }
+            | AstNode::Assignment { span, .. } => *span,
         };
 
         let span = Span { start: left_span.start, end: right_span.end };

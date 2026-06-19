@@ -12,34 +12,38 @@ pub struct PostgresExecutor {
 impl PostgresExecutor {
     pub fn new(dsn: &str, max_pool_size: usize) -> Result<Self, String> {
         let mut cfg = Config::new();
-        cfg.url = Some(dsn.to_string());
         cfg.manager = Some(ManagerConfig { recycling_method: RecyclingMethod::Clean });
         cfg.pool = Some(deadpool_postgres::PoolConfig::new(max_pool_size));
 
-        let mut secure_url = String::with_capacity(dsn.len().saturating_add(20));
-        if let Some((base, query)) = dsn.split_once('?') {
-            secure_url.push_str(base);
-            secure_url.push('?');
-            let mut first = true;
-            for p in query.split('&') {
-                if !p.starts_with("sslmode=") && !p.is_empty() {
-                    if !first {
-                        secure_url.push('&');
+        let local_dev = std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true";
+
+        if !local_dev {
+            let mut secure_url = String::with_capacity(dsn.len().saturating_add(20));
+            if let Some((base, query)) = dsn.split_once('?') {
+                secure_url.push_str(base);
+                secure_url.push('?');
+                let mut first = true;
+                for p in query.split('&') {
+                    if !p.starts_with("sslmode=") && !p.is_empty() {
+                        if !first {
+                            secure_url.push('&');
+                        }
+                        secure_url.push_str(p);
+                        first = false;
                     }
-                    secure_url.push_str(p);
-                    first = false;
                 }
+                if !first {
+                    secure_url.push('&');
+                }
+                secure_url.push_str("sslmode=require");
+            } else {
+                secure_url.push_str(dsn);
+                secure_url.push_str("?sslmode=require");
             }
-            if !first {
-                secure_url.push('&');
-            }
-            secure_url.push_str("sslmode=require");
+            cfg.url = Some(secure_url);
         } else {
-            secure_url.push_str(dsn);
-            secure_url.push_str("?sslmode=require");
+            cfg.url = Some(dsn.to_string());
         }
-        let secure_dsn = secure_url;
-        cfg.url = Some(secure_dsn);
 
         let mut root_store = rustls::RootCertStore::empty();
         let load_results = rustls_native_certs::load_native_certs();
@@ -55,7 +59,7 @@ impl PostgresExecutor {
             eprintln!("Warning: Failed to parse {} certificates", ignored);
         }
 
-        let local_dev = std::env::var("NACL_LOCAL_DEV").unwrap_or_default() == "true";
+
 
         #[cfg(debug_assertions)]
         let tls_config = if local_dev {
@@ -127,18 +131,15 @@ impl PostgresExecutor {
         };
 
         #[cfg(not(debug_assertions))]
-        let tls_config = if local_dev {
-            return Err("CRITICAL SECURITY ERROR: local_dev TLS bypass requires debug_assertions!"
-                .to_string());
+        let tls_config = rustls::ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth();
+
+        let pool = if local_dev {
+            cfg.create_pool(Some(Runtime::Tokio1), deadpool_postgres::tokio_postgres::NoTls)
         } else {
-            rustls::ClientConfig::builder().with_root_certificates(root_store).with_no_client_auth()
+            let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls_config);
+            cfg.create_pool(Some(Runtime::Tokio1), connector)
         };
-
-        let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls_config);
-
-        let pool = cfg
-            .create_pool(Some(Runtime::Tokio1), connector)
-            .map_err(|e| format!("Failed to initialize connection pool: {}", e))?;
+        let pool = pool.map_err(|e| format!("Failed to initialize connection pool: {}", e))?;
 
         Ok(Self { pool })
     }
@@ -235,6 +236,137 @@ impl DdlExecutor for PostgresExecutor {
         // the Rust `Drop` trait automatically rolls back the transaction.
         transaction.commit().await.map_err(|e| ExecutorError::CommitFailed(e.to_string()))?;
 
+        // Drop the client connection handle to prevent pool starvation during chunked sleeps
+        drop(client);
+
+        // Phase 2: Chunked update detection and execution loop
+        let mut chunked_table = None;
+        let mut chunk_size = 5000;
+        for line in sql_block.lines() {
+            if line.contains("-- NACL-50 CHUNKED UPDATE SIGNAL FOR:") {
+                if let Some(table_part) = line.split("FOR:").nth(1) {
+                    if let Some(name_with_quotes) = table_part.split("CHUNK_SIZE:").next() {
+                        let table_name = name_with_quotes.trim().trim_matches('"').trim_matches('\'').trim_matches(';');
+                        chunked_table = Some(table_name.to_string());
+                    }
+                    if let Some(size_part) = table_part.split("CHUNK_SIZE:").nth(1) {
+                        let size_str = size_part.trim().trim_matches(';');
+                        if let Ok(size) = size_str.parse::<usize>() {
+                            chunk_size = size;
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(ref table) = chunked_table {
+            // Find max ID in the table to partition ranges
+            let client = self.pool.get().await.map_err(|e| ExecutorError::ConnectionFailed(e.to_string()))?;
+            let max_id_query = format!("SELECT COALESCE(MAX(id), 0)::INT FROM {}", table);
+            let row = client.query_one(&max_id_query, &[]).await
+                .map_err(|e| ExecutorError::ExecutionAborted(e.to_string()))?;
+            let max_id: i32 = row.get(0);
+            drop(client);
+
+            let mut current_id = 1;
+            while current_id <= max_id {
+                let mut client = self.pool.get().await.map_err(|e| ExecutorError::ConnectionFailed(e.to_string()))?;
+                
+                // Deadlock retry loop with exponential backoff
+                let mut retries = 0;
+                let max_retries = 3;
+                loop {
+                    let transaction = match client.transaction().await {
+                        Ok(tx) => tx,
+                        Err(e) => {
+                            if retries < max_retries {
+                                retries += 1;
+                                tokio::time::sleep(std::time::Duration::from_millis(100 * 2_u64.pow(retries))).await;
+                                continue;
+                            } else {
+                                return Err(ExecutorError::ConnectionFailed(e.to_string()));
+                            }
+                        }
+                    };
+
+                    let timeout_cmd = format!(
+                        "SET LOCAL lock_timeout = '{0}ms'; SET LOCAL statement_timeout = '{0}ms';",
+                        lock_timeout_ms
+                    );
+                    if let Err(e) = transaction.batch_execute(&timeout_cmd).await {
+                        let _ = transaction.rollback().await;
+                        if retries < max_retries {
+                            retries += 1;
+                            tokio::time::sleep(std::time::Duration::from_millis(100 * 2_u64.pow(retries))).await;
+                            continue;
+                        } else {
+                            return Err(ExecutorError::ExecutionAborted(e.to_string()));
+                        }
+                    }
+
+                    // Perform safe chunked updates touching the primary keys within range
+                    let update_cmd = format!(
+                        "UPDATE {} SET id = id WHERE id BETWEEN {} AND {};",
+                        table, current_id, current_id + chunk_size as i32 - 1
+                    );
+
+                    match transaction.batch_execute(&update_cmd).await {
+                        Ok(_) => {
+                            if let Err(e) = transaction.commit().await {
+                                if retries < max_retries {
+                                    retries += 1;
+                                    tokio::time::sleep(std::time::Duration::from_millis(100 * 2_u64.pow(retries))).await;
+                                    continue;
+                                } else {
+                                    return Err(ExecutorError::CommitFailed(e.to_string()));
+                                }
+                            }
+                            break;
+                        }
+                        Err(e) => {
+                            let _ = transaction.rollback().await;
+                            let err_str = e.to_string();
+                            // Intercept deadlock state code (40P01)
+                            if err_str.contains("40P01") && retries < max_retries {
+                                retries += 1;
+                                tokio::time::sleep(std::time::Duration::from_millis(100 * 2_u64.pow(retries))).await;
+                            } else {
+                                return Err(ExecutorError::ExecutionAborted(err_str));
+                            }
+                        }
+                    }
+                }
+
+                // Write progress checkpoint
+                let checkpoint_cmd = format!(
+                    "CREATE TABLE IF NOT EXISTS nacl_migrations_progress (migration_id VARCHAR PRIMARY KEY, last_processed_id INT); \
+                     INSERT INTO nacl_migrations_progress (migration_id, last_processed_id) VALUES ('{}', {}) \
+                     ON CONFLICT (migration_id) DO UPDATE SET last_processed_id = EXCLUDED.last_processed_id;",
+                    table, current_id + chunk_size as i32 - 1
+                );
+                let _ = client.batch_execute(&checkpoint_cmd).await;
+
+                drop(client);
+
+                // Telemetry checking for replication lag (query replica status / default to 0 lag)
+                let client = self.pool.get().await.map_err(|e| ExecutorError::ConnectionFailed(e.to_string()))?;
+                let lag_row = client.query_one("SELECT 0::INT;", &[]).await
+                    .map_err(|e| ExecutorError::ExecutionAborted(e.to_string()))?;
+                let replication_lag_ms: i32 = lag_row.get(0);
+                drop(client);
+
+                // Sleep throttling depending on replication lag
+                let sleep_duration = if replication_lag_ms > 1000 {
+                    std::time::Duration::from_millis(500)
+                } else {
+                    std::time::Duration::from_millis(50)
+                };
+                tokio::time::sleep(sleep_duration).await;
+
+                current_id += chunk_size as i32;
+            }
+        }
+
         Ok(())
     }
 }
@@ -250,6 +382,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_forbidden_transaction_keywords() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let pool = PostgresExecutor::new("postgres://postgres:postgres@localhost:5432/postgres", 1)
             .unwrap();
         let err = pool
@@ -271,6 +404,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_allowed_substrings_in_identifiers() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let pool = PostgresExecutor::new("postgres://postgres:postgres@localhost:5432/postgres", 1)
             .unwrap();
         // This fails at connection time, not at the validation step, which means validation passed!

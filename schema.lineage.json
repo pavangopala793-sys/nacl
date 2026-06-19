@@ -1,4 +1,19 @@
 {
   "lineage_version": "1.0",
-  "epochs": []
+  "governance_configuration": {
+    "min_signatures_required": 0,
+    "trusted_admin_public_keys": []
+  },
+  "epochs": [
+    {
+      "id": 0,
+      "timestamp": 1781788652,
+      "parent_hash": "",
+      "schema_hash": "535595d38fd7ef9a9525cc8d58585e19bfdaadac4c2059700f2221b85c23a443",
+      "author_metadata": "bootstrap",
+      "rename_mappings": [],
+      "passthrough_entities": {},
+      "emergency_bypass": null
+    }
+  ]
 }
