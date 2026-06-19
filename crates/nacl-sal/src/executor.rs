@@ -21,6 +21,7 @@ pub trait DdlExecutor: Send + Sync {
         tenant_id: &str,
         sql_block: &str,
         lock_timeout_ms: u32,
+        max_retries: u32,
         _proof: crate::auth::SreAdminToken,
     ) -> Result<(), ExecutorError>;
 }

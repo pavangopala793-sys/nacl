@@ -176,6 +176,7 @@ impl DdlExecutor for PostgresExecutor {
         _tenant_id: &str,
         sql_block: &str,
         lock_timeout_ms: u32,
+        max_retries: u32,
         proof: nacl_sal::auth::SreAdminToken,
     ) -> Result<(), ExecutorError> {
         let _ = proof; // The presence of this ZST is mathematical proof of authorization.
@@ -273,8 +274,8 @@ impl DdlExecutor for PostgresExecutor {
                 let mut client = self.pool.get().await.map_err(|e| ExecutorError::ConnectionFailed(e.to_string()))?;
                 
                 // Deadlock retry loop with exponential backoff
-                let mut retries = 0;
-                let max_retries = 3;
+                let mut retries: u32 = 0;
+                let max_retries = max_retries;
                 loop {
                     let transaction = match client.transaction().await {
                         Ok(tx) => tx,
@@ -390,6 +391,7 @@ mod tests {
                 "local_cli",
                 "SELECT 1; COMMIT; DROP TABLE users;",
                 100,
+                5,
                 test_sre_token(),
             )
             .await
@@ -413,6 +415,7 @@ mod tests {
                 "local_cli",
                 "CREATE TABLE commit_log (is_committed BOOLEAN);",
                 100,
+                5,
                 test_sre_token(),
             )
             .await

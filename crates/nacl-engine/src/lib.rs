@@ -51,10 +51,11 @@ impl NaclExecutor {
         tenant_id: &str,
         compiled_sql: &str,
         lock_timeout_ms: u32,
+        max_retries: u32,
         proof: nacl_sal::auth::SreAdminToken,
     ) -> Result<(), String> {
         self.executor
-            .execute_mutation(tenant_id, compiled_sql, lock_timeout_ms, proof)
+            .execute_mutation(tenant_id, compiled_sql, lock_timeout_ms, max_retries, proof)
             .await
             .map_err(|e| format!("Nacl Governance Gateway triggered rollback: {e:?}"))?;
 
@@ -799,12 +800,14 @@ mod tests {
             _tenant_id: &str,
             sql_block: &str,
             lock_timeout_ms: u32,
+            max_retries: u32,
             _proof: nacl_sal::auth::SreAdminToken,
         ) -> Result<(), ExecutorError> {
             if sql_block == "FAIL" {
                 return Err(ExecutorError::ExecutionAborted("Simulated failure".to_string()));
             }
             assert_eq!(lock_timeout_ms, 2000);
+            assert_eq!(max_retries, 5);
             Ok(())
         }
     }
@@ -818,7 +821,7 @@ mod tests {
         let executor = std::sync::Arc::new(MockDdlExecutor);
         let engine = NaclExecutor::new(executor);
         let result =
-            engine.apply_plan("tenant_test", "CREATE TABLE valid;", 2000, test_sre_token()).await;
+            engine.apply_plan("tenant_test", "CREATE TABLE valid;", 2000, 5, test_sre_token()).await;
         assert!(result.is_ok());
     }
 
@@ -827,7 +830,7 @@ mod tests {
         let mock_exec = std::sync::Arc::new(MockDdlExecutor);
         let engine = NaclExecutor::new(mock_exec);
 
-        let result = engine.apply_plan("tenant_test", "FAIL", 2000, test_sre_token()).await;
+        let result = engine.apply_plan("tenant_test", "FAIL", 2000, 5, test_sre_token()).await;
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Nacl Governance Gateway triggered rollback"));
     }
