@@ -836,15 +836,6 @@ async fn run_approve(
 
     println!("{}", plan.render_diff());
 
-    if !key_path.exists() {
-        return Err(format!("Private key not found at {}. Please ensure your key is there or specify the location using --identity-file.", key_path.display()));
-    }
-
-    let private_key_hex = std::fs::read_to_string(&key_path)
-        .map_err(|e| format!("Failed to read private key: {e}"))?;
-    let _private_key_bytes = hex::decode(private_key_hex.trim())
-        .map_err(|e| format!("Invalid hex in private key: {e}"))?;
-
     let schema_content = std::fs::read_to_string(schema_path)
         .map_err(|e| format!("Could not read schema file: {e}"))?;
 
@@ -909,46 +900,63 @@ async fn run_approve(
         }
     }
 
-    let signing_key_bytes = std::fs::read_to_string(&key_path)
-        .map_err(|e| format!("Could not read identity file: {e}"))?;
+    let sre_approval_required = telemetry
+        .get("sre_approval_required")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
 
-    let signing_key_bytes = signing_key_bytes
-        .replace("-----BEGIN PRIVATE KEY-----", "")
-        .replace("-----END PRIVATE KEY-----", "")
-        .replace('\n', "");
+    let mut signatures: Vec<(String, String)> = Vec::new();
 
-    let signing_key_bytes = hex::decode(signing_key_bytes.trim())
-        .map_err(|_| "Invalid hex encoding in identity file")?;
+    if sre_approval_required {
+        if !key_path.exists() {
+            return Err(format!("Private key not found at {}. Please ensure your key is there or specify the location using --identity-file.", key_path.display()));
+        }
 
-    let key_array: [u8; 32] =
-        signing_key_bytes.try_into().map_err(|_| "Identity key must be exactly 32 bytes")?;
-    use ed25519_dalek::{Signer, SigningKey};
-    let signing_key = SigningKey::from_bytes(&key_array);
-    let public_key = signing_key.verifying_key();
-    let public_key_hex = hex::encode(public_key.to_bytes());
+        let signing_key_bytes = std::fs::read_to_string(&key_path)
+            .map_err(|e| format!("Could not read identity file: {e}"))?;
 
-    println!("Signing as identity: {}", public_key_hex.yellow());
+        let signing_key_bytes = signing_key_bytes
+            .replace("-----BEGIN PRIVATE KEY-----", "")
+            .replace("-----END PRIVATE KEY-----", "")
+            .replace('\n', "");
 
-    // Cryptographic canonical payload generation matches server exactly:
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(schema_content.as_bytes());
-    let schema_hash = hex::encode(hasher.finalize());
+        let signing_key_bytes = hex::decode(signing_key_bytes.trim())
+            .map_err(|_| "Invalid hex encoding in identity file")?;
 
-    let canonical_payload =
-        format!("{}|{}|{}|{}|{}", schema_hash, "remote", exec_id, lineage_epoch_hash, expires_at);
+        let key_array: [u8; 32] =
+            signing_key_bytes.try_into().map_err(|_| "Identity key must be exactly 32 bytes")?;
+        use ed25519_dalek::{Signer, SigningKey};
+        let signing_key = SigningKey::from_bytes(&key_array);
+        let public_key = signing_key.verifying_key();
+        let public_key_hex = hex::encode(public_key.to_bytes());
 
-    let signature = signing_key.sign(canonical_payload.as_bytes());
-    let sig_hex = hex::encode(signature.to_bytes());
+        println!("Signing as identity: {}", public_key_hex.yellow());
 
-    println!("{}", "[✓] Plan signed mathematically.".green());
+        // Cryptographic canonical payload generation matches server exactly:
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(schema_content.as_bytes());
+        let schema_hash = hex::encode(hasher.finalize());
+
+        let canonical_payload =
+            format!("{}|{}|{}|{}|{}", schema_hash, "remote", exec_id, lineage_epoch_hash, expires_at);
+
+        let signature = signing_key.sign(canonical_payload.as_bytes());
+        let sig_hex = hex::encode(signature.to_bytes());
+
+        println!("{}", "[✓] Plan signed mathematically.".green());
+        signatures.push((public_key_hex, sig_hex));
+    } else {
+        println!("{}", "[i] SRE/Admin approval bypassed as per workspace configurations.".yellow());
+    }
+
     println!("{}", "=> Submitting approval to Nacl Cloud API...".cyan().bold());
 
     let apply_url = format!("{}/api/v1/apply", cloud_url.trim_end_matches('/'));
 
     let payload = serde_json::json!({
         "schema_infra": schema_content,
-        "signatures": vec![(public_key_hex.clone(), sig_hex.clone())]
+        "signatures": signatures
     });
 
     let resp = client
@@ -1088,17 +1096,32 @@ mod tests {
         let schema_path = dir.path().join("schema.infra");
         fs::write(&schema_path, "table test { column id integer }").unwrap();
 
+        let token_path = dir.path().join(".nacl/token");
+        fs::create_dir_all(dir.path().join(".nacl")).unwrap();
+        fs::write(&token_path, "mock-jwt-token").unwrap();
+
+        let mut server = mockito::Server::new_async().await;
+        let mock_plan = server
+            .mock("POST", "/api/v1/plan")
+            .with_status(200)
+            .with_body(r#"{"lineage_epoch_hash": "genesis", "blast_radius": {"risk_score": 0.0}}"#)
+            .create_async()
+            .await;
+
+        let cloud_url = server.url();
+
         let res = run_approve(
             "exec_123".to_string(),
             identity_path,
-            "http://mock".to_string(),
+            cloud_url,
             &schema_path,
-            dir.path(),
+            &dir.path().join(".nacl"),
             true,
         )
         .await;
         let err_msg = res.unwrap_err();
         println!("ACTUAL ERROR MESSAGE: {}", err_msg);
         assert!(err_msg.contains("Private key not found"));
+        mock_plan.assert_async().await;
     }
 }
