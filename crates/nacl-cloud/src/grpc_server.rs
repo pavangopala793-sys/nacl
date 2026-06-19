@@ -211,14 +211,31 @@ impl EngineService for NaclEngineServer {
         let execution_id = uuid::Uuid::new_v4().to_string();
         let lineage_epoch_hash = "genesis".to_string();
 
-        let padding_enabled = req.settings.as_ref().map(|s| s.padding_enabled).unwrap_or(true);
+        let settings = req.settings.as_ref();
+        let padding_enabled = settings.map(|s| s.padding_enabled).unwrap_or(true);
+        let chunking_enabled = settings.map(|s| s.chunking_enabled).unwrap_or(true);
+        let default_chunk_size = settings.map(|s| {
+            if s.default_chunk_size <= 0 {
+                5000
+            } else {
+                s.default_chunk_size as usize
+            }
+        }).unwrap_or(5000);
 
         let execution_id_clone = execution_id.clone();
         let compile_task = tokio::task::spawn_blocking(move || {
             let runtime = tokio::runtime::Handle::current();
             runtime.block_on(async {
                 let engine = nacl_engine::NaclEngine::<nacl_engine::StatelessStorage>::default();
-                engine.plan(&schema_content, &execution_id_clone, &environment, &lineage_epoch_hash, padding_enabled).await
+                engine.plan(
+                    &schema_content,
+                    &execution_id_clone,
+                    &environment,
+                    &lineage_epoch_hash,
+                    padding_enabled,
+                    chunking_enabled,
+                    default_chunk_size,
+                ).await
             })
         }).await;
 

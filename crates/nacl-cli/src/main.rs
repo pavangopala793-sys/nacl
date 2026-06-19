@@ -253,8 +253,10 @@ async fn run_plan() -> Result<(), String> {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
     );
     let padding_enabled = std::env::var("NACL_PADDING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
+    let chunking_enabled = std::env::var("NACL_CHUNKING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
+    let default_chunk_size = std::env::var("NACL_CHUNK_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(5000);
     let plan =
-        engine.plan(&schema_content, &exec_id, "local", "N/A", padding_enabled).await.map_err(|e| e.to_string())?;
+        engine.plan(&schema_content, &exec_id, "local", "N/A", padding_enabled, chunking_enabled, default_chunk_size).await.map_err(|e| e.to_string())?;
 
     print_telemetry(&plan);
 
@@ -326,8 +328,10 @@ async fn run_apply(dsn: String, headless: bool) -> Result<(), String> {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
     );
     let padding_enabled = std::env::var("NACL_PADDING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
+    let chunking_enabled = std::env::var("NACL_CHUNKING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
+    let default_chunk_size = std::env::var("NACL_CHUNK_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(5000);
     let plan =
-        engine.plan(&schema_content, &exec_id, "local", "N/A", padding_enabled).await.map_err(|e| e.to_string())?;
+        engine.plan(&schema_content, &exec_id, "local", "N/A", padding_enabled, chunking_enabled, default_chunk_size).await.map_err(|e| e.to_string())?;
     let sql = plan.compile_mutations(&nacl_engine::compiler::dialect::PostgresDialect);
 
     print_telemetry(&plan);
@@ -821,8 +825,10 @@ async fn run_approve(
 
     let engine = NaclEngine::default();
     let padding_enabled = std::env::var("NACL_PADDING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
+    let chunking_enabled = std::env::var("NACL_CHUNKING_ENABLED").map(|v| v == "true" || v == "1").unwrap_or(true);
+    let default_chunk_size = std::env::var("NACL_CHUNK_SIZE").ok().and_then(|v| v.parse().ok()).unwrap_or(5000);
     let plan =
-        engine.plan(&schema_content, &exec_id, "remote", "N/A", padding_enabled).await.map_err(|e| e.to_string())?;
+        engine.plan(&schema_content, &exec_id, "remote", "N/A", padding_enabled, chunking_enabled, default_chunk_size).await.map_err(|e| e.to_string())?;
 
     println!("{}", plan.render_diff());
 

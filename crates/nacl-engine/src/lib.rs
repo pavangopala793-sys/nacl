@@ -350,6 +350,8 @@ impl<S: StorageAbstraction> NaclEngine<S> {
         environment: &str,
         lineage_epoch_hash: &str,
         padding_enabled: bool,
+        chunking_enabled: bool,
+        default_chunk_size: usize,
     ) -> Result<ExecutionPlan, crate::error::LedgerError> {
         let mut telemetry = crate::telemetry::TelemetryTracker::start();
         let estimated_tokens = source_code.len().max(10) / 5;
@@ -374,7 +376,9 @@ impl<S: StorageAbstraction> NaclEngine<S> {
         if padding_enabled {
             passes.push(Box::new(crate::compiler::padding::PaddingOptimizer));
         }
-        passes.push(Box::new(crate::compiler::chunking::ChunkedUpdatePass));
+        if chunking_enabled {
+            passes.push(Box::new(crate::compiler::chunking::ChunkedUpdatePass));
+        }
 
         let mut current_table_opt = root;
         let mut pass_context = crate::compiler::pass::PassContext::new();
@@ -479,7 +483,7 @@ impl<S: StorageAbstraction> NaclEngine<S> {
         for table_name in pass_context.chunked_updates {
             plan.push(crate::compiler::mutation::SchemaMutation::ChunkedUpdate {
                 table_name,
-                chunk_size: 5000,
+                chunk_size: default_chunk_size,
             });
         }
 
@@ -830,7 +834,7 @@ mod tests {
     async fn test_plan_error_on_lexer_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("/* unclosed block", "test", "test", "test", true).await;
+        let res = engine.plan("/* unclosed block", "test", "test", "test", true, true, 5000).await;
         assert!(res.is_err());
     }
 
@@ -838,14 +842,14 @@ mod tests {
     async fn test_plan_error_on_parse_error() {
         let storage = MockStorage;
         let engine = NaclEngine::new(storage);
-        let res = engine.plan("table {", "test", "test", "test", true).await;
+        let res = engine.plan("table {", "test", "test", "test", true, true, 5000).await;
         assert!(res.is_err());
     }
     #[tokio::test]
     async fn test_nacl_engine_plan_multiple() {
         let engine = NaclEngine::default();
         let source = "table users { column id int column name varchar } table posts { column title varchar }";
-        let plan = engine.plan(source, "test", "test", "test", true).await.unwrap();
+        let plan = engine.plan(source, "test", "test", "test", true, true, 5000).await.unwrap();
         let sql = plan.render_diff();
         assert!(sql.contains("users"));
         assert!(sql.contains("posts"));
